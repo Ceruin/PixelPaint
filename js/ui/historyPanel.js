@@ -1,6 +1,9 @@
 import { h, icon } from './dom.js';
 
-const ICONS = { Open: 'file', Brush: 'brush', Eraser: 'eraser', Smudge: 'smudge', Fill: 'fill', Transform: 'transform', 'New Layer': 'plus', 'Delete Layer': 'trash', Duplicate: 'copy', 'Merge Down': 'merge', 'Move Layer': 'layers', Cut: 'scissors', Clear: 'eraser' };
+const ICONS = { Open: 'file', Brush: 'brush', Eraser: 'eraser', Smudge: 'smudge', Fill: 'fill', Transform: 'transform', 'New Layer': 'plus', 'Delete Layer': 'trash', Duplicate: 'copy', 'Merge Down': 'merge', 'Move Layer': 'layers', Cut: 'scissors', Clear: 'eraser',
+  Pencil: 'pencil', Shape: 'shape', 'Pixel Shape': 'pxshape', Text: 'text', Opacity: 'sliders', 'Blend Mode': 'layers', 'Layer Properties': 'sliders',
+  'Hide Layer': 'eyeOff', 'Show Layer': 'eye', Rename: 'text', 'Alpha lock': 'alpha', 'Alpha Lock': 'alpha', 'Lock layer': 'lock',
+  'Clipping mask': 'clip', 'Clipping Mask': 'clip', 'Group Layer': 'folder', 'New Group': 'folder', 'Merge': 'merge' };
 import { bus } from '../core/bus.js';
 
 export function historyPanel(app) {

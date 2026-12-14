@@ -6,6 +6,7 @@ import { PRESETS } from '../engine/presets.js';
 import { strokePreview, SMOOTHING } from '../engine/brush.js';
 import { TIPS, tipFromImage, registerTip, customTips } from '../engine/tips.js';
 import { BLEND_MODES } from '../engine/blend.js';
+import { form, toast } from './dialogs.js';
 
 const PAINT_TOOLS = ['brush', 'eraser', 'smudge'];
 export const sizeToPos = s => Math.log(s) / Math.log(1000) * 100;
@@ -130,13 +131,15 @@ function exportBundle() {
 async function importBundle() {
   const f = await pickFile('.json');
   if (!f) return;
-  const j = await readJSON(f);
-  if (j.type !== 'pixelpaint-brushes') return;
-  local.set('pp.tips', { ...local.get('pp.tips', {}), ...j.tips });
+  let j = null;
+  try { j = await readJSON(f); } catch { /* not JSON: said below */ }
+  if (j?.type !== 'pixelpaint-brushes' || !Array.isArray(j.brushes) || j.brushes.some(b => typeof b?.name !== 'string')) return toast('That file is not a PixelPaint brush bundle');
+  local.set('pp.tips', { ...local.get('pp.tips', {}), ...(j.tips ?? {}) });
   const names = new Set(j.brushes.map(b => b.name));
   local.set('pp.userBrushes', [...userBrushes().filter(b => !names.has(b.name)), ...j.brushes]);
   loadCustomTips();
   setTimeout(() => bus.emit('userBrushes'), 100);
+  toast(`Added ${j.brushes.length} brush${j.brushes.length === 1 ? '' : 'es'}`);
 }
 
 // Brush settings: the essentials as compact bars (a pen toggle where pen pressure can drive it),
@@ -200,8 +203,8 @@ async function importTip(app) {
   app.brushChanged();
 }
 
-function saveBrush(app) {
-  const name = prompt('Preset name', `${app.brush.name} *`);
+async function saveBrush(app) {
+  const name = (await form('Save as my brush', [{ id: 'name', label: 'Name', type: 'text', value: `${app.brush.name} *` }], 'Save'))?.name.trim();
   if (!name) return;
   const b = { ...app.brush, name };
   if (app.tool.id === 'eraser') b.cat = 'Eraser';

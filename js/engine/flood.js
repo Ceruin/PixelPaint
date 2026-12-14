@@ -49,11 +49,16 @@ export function floodMask({ data, width: w, height: h }, sx, sy, tolerance, cont
     // a seed in a sliver too thin to survive the closing fills the normal way
     if (open[sy * w + sx]) {
       let m = scan(w, h, sx, sy, i => open[i] === 1);
-      // grow back r pixels to meet the lines again (never into them)
+      // grow back r pixels to meet the lines again (never into them), 8 ways like the square opening:
+      // 4 ways would leave a sliver of unfilled pixels along diagonal lines
       for (let k = 0; k < r; k++) {
         const out = m.slice();
-        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++)
-          if (!m[i] && !wall[i] && ((x > 0 && m[i - 1]) || (x < w - 1 && m[i + 1]) || (y > 0 && m[i - w]) || (y < h - 1 && m[i + w]))) out[i] = 1;
+        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+          if (m[i] || wall[i]) continue;
+          const l = x > 0, rt = x < w - 1, u = y > 0, d = y < h - 1;
+          if ((l && m[i - 1]) || (rt && m[i + 1]) || (u && m[i - w]) || (d && m[i + w]) ||
+            (l && u && m[i - w - 1]) || (rt && u && m[i - w + 1]) || (l && d && m[i + w - 1]) || (rt && d && m[i + w + 1])) out[i] = 1;
+        }
         m = out;
       }
       return m;

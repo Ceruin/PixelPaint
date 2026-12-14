@@ -51,7 +51,7 @@ export class FillTool {
   constructor(app) { Object.assign(this, { app, id: 'fill', cursor: toolCursor('fill') }); }
   down(p) {
     const { app } = this, { doc } = app, layer = doc.activeLayer;
-    if (!layer || layer.locked) { app.toast('Select an unlocked layer'); return false; }
+    if (!layer || layer.locked || !layer.visible) { app.toast(layer ? 'Layer is locked or hidden' : 'Select a layer to paint on'); return false; }
     const { w, h } = doc, x = Math.floor(p.x), y = Math.floor(p.y);
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     const worker = getFillWorker();
@@ -81,7 +81,7 @@ export class FillTool {
   // The same fill on the main thread, for browsers without workers that can draw.
   fillSync(p) {
     const { app } = this, { doc } = app, layer = doc.activeLayer;
-    if (!layer || layer.locked) { app.toast('Select an unlocked layer'); return false; }
+    if (!layer || layer.locked || !layer.visible) { app.toast(layer ? 'Layer is locked or hidden' : 'Select a layer to paint on'); return false; }
     const { opts } = app, { w, h } = doc, x = Math.floor(p.x), y = Math.floor(p.y);
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     // a pixel canvas fills exact colours with hard edges; a painting closes small gaps in the line

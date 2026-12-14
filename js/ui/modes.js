@@ -25,6 +25,7 @@ export function modeToggles(current, { focus, theme }) {
 export function modeSwitch(current, opts) {
   return h('div.mode-bar', {},
     modeTabs(current),
-    current === 'paint' && iconBtn('folder', 'My Art: your saved drawings (Ctrl+Shift+O)', () => actions.run('file.library'), { 'data-action': 'file.library' }),
+    // always there (Notes hides it but keeps its room, so the tabs don't move when the mode changes)
+    iconBtn('folder', 'My Art: your saved drawings', () => actions.run('file.library'), { 'data-action': 'file.library' }),
     ...modeToggles(current, opts));
 }

@@ -3,7 +3,7 @@
 // per layer per keyframe (zlib through CompressionStream), held frames as linked cels, the palette
 // and the frame tags. Import: RGBA, grayscale and indexed sprites; raw, compressed and linked cels;
 // groups (as folders), tags and per-frame durations. Tilemap cels are skipped.
-import { Doc, Layer, Group, BLANK } from './document.js';
+import { Doc, Layer, Group, BLANK, clampTags } from './document.js';
 import { makeCanvas } from '../core/util.js';
 const copyOf = c => { const k = makeCanvas(c.width, c.height); k.getContext('2d').drawImage(c, 0, 0); return k; };
 
@@ -164,6 +164,7 @@ export async function decodeAseprite(buffer) {
       }
     }
   });
+  doc.tags = clampTags(doc.tags, N);
   doc.active = doc.layers.at(-1) ?? null;
   doc.pixelArt = true;
   return { doc, palette: palette.filter(Boolean).filter(c => c[3]).map(c => `#${c.slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join('')}`) };

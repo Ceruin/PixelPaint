@@ -163,7 +163,9 @@ export function initTiles(app) {
       if (!v) return;
       const k = +v.scale, base = d.name || 'tiles', flat = flatten(d, d.frame, { camera: false });
       const scaled = (r = { x: 0, y: 0, w: d.w, h: d.h }) => { const c = makeCanvas(r.w * k, r.h * k), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(flat, r.x, r.y, r.w, r.h, 0, 0, r.w * k, r.h * k); return c; };
-      const files = v.mode === 'files' ? list.map(t => ({ t, file: `${safe(t.name)}.png` })) : null;
+      // one file per tile, every name its own: the row·column dot becomes a dash (Tile 1·12 vs 11·2), and a clash gets _2, _3…
+      const used = new Set(), unique = b => { let n = b, i = 1; while (used.has(n.toLowerCase())) n = `${b}_${++i}`; used.add(n.toLowerCase()); return n; };
+      const files = v.mode === 'files' ? list.map(t => ({ t, file: `${unique(safe(t.name.replace(/·/g, '-')))}.png` })) : null;
       const json = { app: 'PixelPaint', image: files ? undefined : `${base}.png`, scale: k,
         sheet: { w: d.w * k, h: d.h * k, tileW: s.tw * k, tileH: s.th * k, spacing: s.gap * k, margin: s.pad * k, columns: s.cols.length, rows: s.rows.length },
         tiles: list.map((t, i) => ({ index: i, name: t.name, row: t.r, col: t.c, x: t.rect.x * k, y: t.rect.y * k, w: t.rect.w * k, h: t.rect.h * k, file: files?.[i].file })) };

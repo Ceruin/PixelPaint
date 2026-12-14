@@ -20,8 +20,12 @@ export function navigatorPanel(app) {
     const w = d.w * scale, ht = d.h * scale, ox = (cv.width - w) / 2, oy = (cv.height - ht) / 2;
     v.compose();
     ctx.clearRect(0, 0, cv.width, cv.height);
-    ctx.fillStyle = '#fff'; ctx.fillRect(ox, oy, w, ht);
+    // the view's transparency checker under the picture (as on the canvas), and pixel art kept crisp
+    if (v.checker) { v.checker.setTransform(new DOMMatrix().translate(ox, oy)); ctx.fillStyle = v.checker; } else ctx.fillStyle = '#fff';
+    ctx.fillRect(ox, oy, w, ht);
+    ctx.imageSmoothingEnabled = !d.pixelArt;
     ctx.drawImage(v.comp, ox, oy, w, ht);
+    ctx.imageSmoothingEnabled = true;
     const inv = v.matrix.inverse();
     ctx.beginPath();
     [[0, 0], [v.cw, 0], [v.cw, v.ch], [0, v.ch]].forEach(([x, y], i) => { const p = inv.transformPoint({ x, y }); ctx[i ? 'lineTo' : 'moveTo'](ox + p.x * scale, oy + p.y * scale); });

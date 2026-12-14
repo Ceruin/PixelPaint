@@ -7,7 +7,7 @@ import { Doc } from './engine/document.js';
 import { FILTERS, LAYER_FILTERS, renderFilter } from './engine/filters.js';
 import { encodePSD } from './engine/psd.js';
 import { Layer } from './engine/document.js';
-import { renderFrames, exportGIF, exportPNGSequence, exportSpriteSheet, exportVideo } from './engine/animation.js';
+import { exportAnimation } from './engine/animation.js';
 import { bus } from './core/bus.js';
 import { acquire, release } from './engine/compositor.js';
 import { TOOL_META } from './tools/index.js';
@@ -30,7 +30,7 @@ import { RELEASE_NOTES } from './releaseNotes.js';
 
 const SIZES = [['1920x1080', 'HD — 1920 × 1080'], ...PAGES, ['32x32', 'Pixel art — 32 × 32'], ['64x64', 'Pixel art — 64 × 64'], ['128x128', 'Pixel art — 128 × 128'], ['320x180', 'Pixel scene — 320 × 180'], ['3840x2160', '4K — 3840 × 2160'], ['2048x2048', 'Square — 2048'], ['2480x3508', 'A4 @ 300 dpi'], ['1080x1920', 'Phone — 1080 × 1920'], ['custom', 'Custom']];
 const ANCHORS = [['0.5,0.5', 'Center'], ['0,0', 'Top left'], ['0.5,0', 'Top'], ['1,0', 'Top right'], ['0,0.5', 'Left'], ['1,0.5', 'Right'], ['0,1', 'Bottom left'], ['0.5,1', 'Bottom'], ['1,1', 'Bottom right']];
-const PANELS = [['tools', 'Tools', 'brush'], ['color', 'Color', 'palette'], ['palette', 'Palette', 'pixel'], ['tiles', 'Tiles', 'tile'], ['brushes', 'Brushes', 'grid'], ['brushSettings', 'Brush Settings', 'sliders'], ['layers', 'Layers', 'layers'], ['navigator', 'Navigator', 'navigator'], ['reference', 'Reference', 'image'], ['history', 'History', 'history']];
+const PANELS = [['tools', 'Tools', 'brush'], ['color', 'Color', 'palette'], ['palette', 'Palette', 'pixel'], ['tiles', 'Tiles', 'tile'], ['brushes', 'Brushes', 'grid'], ['brushSettings', 'Brush Settings', 'sliders'], ['layers', 'Layers', 'layers'], ['navigator', 'Navigator', 'navigator'], ['reference', 'Reference', 'image'], ['history', 'History', 'history'], ['pyxl', 'Pyxl', 'heart']];
 const dim = v => clamp(Math.round(v) || 1, 1, 8192);
 const SCALES = [1, 2, 4, 8, 16, 32].map(k => [String(k), `×${k}`]);
 
@@ -171,6 +171,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
     if (image) { const l = bg === 'transparent' && panels === 'none' ? Object.assign(d.layers[0], { name: 'Pasted' }) : d.addLayer('Pasted', false); l.ctx.drawImage(image, 0, 0); d.setActive(l); }
     app.setDoc(d);
     if (d.pixelArt) app.setTool('pencil');   // a pixel canvas starts with the Pixel Pencil
+    else if (['pencil', 'pxshape'].includes(app.tool.id)) app.setTool(app.tool.id === 'pxshape' ? 'shape' : 'brush');   // and a painting one leaves it
   };
   // File > New from Clipboard: a canvas exactly the size of the image you copied (here or in another
   // app), with the image in it as a layer, on your usual background.
@@ -203,8 +204,8 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
   const imageSize = async () => {
     const d = doc(), r = d.w / d.h;
     const v = await form('Image Size', [
-      { id: 'w', label: 'Width (px)', value: d.w, oninput: (i, f) => f.keep.checked && (f.h.value = Math.round(i.value / r)) },
-      { id: 'h', label: 'Height (px)', value: d.h, oninput: (i, f) => f.keep.checked && (f.w.value = Math.round(i.value * r)) },
+      { id: 'w', label: 'Width (px)', value: d.w, min: 1, max: 8192, oninput: (i, f) => f.keep.checked && (f.h.value = Math.round(i.value / r)) },
+      { id: 'h', label: 'Height (px)', value: d.h, min: 1, max: 8192, oninput: (i, f) => f.keep.checked && (f.w.value = Math.round(i.value * r)) },
       { id: 'keep', label: 'Keep proportions', type: 'checkbox', value: true },
     ], 'Resize');
     if (!v) return;
@@ -216,7 +217,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
   const canvasSize = async () => {
     const d = doc();
     const v = await form('Canvas Size', [
-      { id: 'w', label: 'Width (px)', value: d.w }, { id: 'h', label: 'Height (px)', value: d.h },
+      { id: 'w', label: 'Width (px)', value: d.w, min: 1, max: 8192 }, { id: 'h', label: 'Height (px)', value: d.h, min: 1, max: 8192 },
       { id: 'anchor', label: 'Anchor', type: 'select', options: ANCHORS, value: '0.5,0.5' },
     ], 'Apply');
     if (!v) return;
@@ -277,24 +278,33 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
       h('span', {}, a.label),
       h('button.kbd-btn', { type: 'button', onclick: e => capture(e.currentTarget, a) }, actions.key(a.id) || '—'),
       iconBtn('x', 'Clear shortcut', () => { actions.setKey(a.id, ''); render(); }))));
+    // one row listens at a time; it stops on a key, on another row, on a click elsewhere or when the dialog closes
+    let stop = null;
     const capture = (btn, a) => {
+      stop?.();
       btn.textContent = 'Press keys…'; btn.classList.add('capturing');
       const onKey = ev => {
         ev.preventDefault(); ev.stopPropagation();
         const c = ev.key === 'Escape' ? null : comboOf(ev);
         if (c === '') return;
-        removeEventListener('keydown', onKey, true);
+        stop();
         if (c) actions.setKey(a.id, c);
         render();
       };
+      const onDown = ev => ev.target !== btn && stop();
+      stop = () => {
+        removeEventListener('keydown', onKey, true); removeEventListener('pointerdown', onDown, true); stop = null;
+        btn.textContent = actions.key(a.id) || '—'; btn.classList.remove('capturing');
+      };
       addEventListener('keydown', onKey, true);
+      addEventListener('pointerdown', onDown, true);
     };
     render();
     const tools = h('div.row', {},
       h('button.btn', { type: 'button', onclick: () => download(new Blob([JSON.stringify({ type: 'pixelpaint-keys', keys: actions.keymap() }, null, 1)]), 'pixelpaint-shortcuts.json') }, 'Export'),
       h('button.btn', { type: 'button', onclick: async () => { const f = await pickFile('.json'); if (f) { actions.loadKeymap((await readJSON(f)).keys); render(); } } }, 'Import'),
       h('button.btn', { type: 'button', onclick: () => { actions.loadKeymap({}); render(); } }, 'Reset defaults'));
-    modal('Keyboard Shortcuts', [tools, list], [['Done', 'ok', true]], 'wide');
+    modal('Keyboard Shortcuts', [tools, list], [['Done', 'ok', true]], 'wide').then(() => stop?.());
   };
 
   const settings = async () => {
@@ -313,8 +323,8 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
   };
 
   const layouts = () => local.get('pp.layouts', {});
-  const saveLayout = () => {
-    const name = prompt('Layout name', `Layout ${Object.keys(layouts()).length + 1}`);
+  const saveLayout = async () => {
+    const v = await form('Save Layout', [{ id: 'n', label: 'Name', type: 'text', value: `Layout ${Object.keys(layouts()).length + 1}` }], 'Save'), name = v?.n?.trim();
     if (name) { local.set('pp.layouts', { ...layouts(), [name]: panels.layout() }); app.toast(`Layout “${name}” saved`); }
   };
   const manageLayouts = () => {
@@ -326,7 +336,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
     Object.keys(layouts()).length ? '' : h('p.muted', {}, 'No saved layouts yet.'));
     render();
     modal('Workspace Layouts', [h('div.row', {},
-      h('button.btn', { type: 'button', onclick: () => { saveLayout(); render(); } }, 'Save current…'),
+      h('button.btn', { type: 'button', onclick: async () => { await saveLayout(); render(); } }, 'Save current…'),
       h('button.btn', { type: 'button', onclick: exportLayout }, 'Export'),
       h('button.btn', { type: 'button', onclick: importLayout }, 'Import'),
       h('button.btn', { type: 'button', onclick: () => workspaces.reset() }, 'Reset')), list], [['Done', 'ok', true]]);
@@ -344,22 +354,21 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
   const exportAnim = async () => {
     const d = doc();
     const v = await form('Export Animation', [
-      { id: 'fmt', label: 'Format', type: 'select', value: 'gif', options: [['gif', 'Animated GIF'], ['sheet', 'Sprite sheet + JSON (.zip)'], ['seq', 'PNG sequence (.zip)'], ['video', 'Video (WebM)']] },
+      // sheet layout only matters for a sheet, loops only for a video
+      { id: 'fmt', label: 'Format', type: 'select', value: 'gif', options: [['gif', 'Animated GIF'], ['sheet', 'Sprite sheet + JSON (.zip)'], ['seq', 'PNG sequence (.zip)'], ['video', 'Video (WebM)']], init: true,
+        oninput: (i, f) => { f.layout.closest('label').hidden = i.value !== 'sheet'; f.loops.closest('label').hidden = i.value !== 'video'; } },
       { id: 'range', label: 'Frames', type: 'select', value: '-1', options: [['-1', `All (${d.frames.length})`], ...d.tags.map((t, i) => [String(i), `Tag: ${t.name}`])] },
       { id: 'scale', label: 'Scale', type: 'select', value: '1', options: [['0.25', '25%'], ['0.5', '50%'], ['1', '100%'], ['2', '200%'], ['4', '400%']] },
       { id: 'layout', label: 'Sheet layout', type: 'select', value: 'horizontal', options: [['horizontal', 'Horizontal strip'], ['vertical', 'Vertical strip'], ['grid', 'Grid']] },
       { id: 'loops', label: 'Video loops', value: 1, min: 1, max: 20 },
     ], 'Export');
     if (!v) return;
-    const t = d.tags[+v.range], from = t?.from ?? 0, to = t?.to ?? d.frames.length - 1, name = d.name;
-    app.toast('Rendering frames…');
+    app.toast(v.fmt === 'video' ? 'Recording video in real time…' : 'Rendering frames…');
     await new Promise(r => setTimeout(r, 30));
-    const frames = renderFrames(d, from, to, +v.scale);
     try {
-      if (v.fmt === 'gif') download(exportGIF(frames), `${name}.gif`);
-      if (v.fmt === 'seq') download(await exportPNGSequence(frames, name), `${name}-frames.zip`);
-      if (v.fmt === 'sheet') download(await exportSpriteSheet(frames, name, v.layout, d.tags, from), `${name}-sheet.zip`);
-      if (v.fmt === 'video') { app.toast('Recording video in real time…'); download(await exportVideo(frames, v.loops), `${name}.webm`); }
+      const r = await exportAnimation(d, { format: v.fmt, scale: +v.scale, tag: +v.range, layout: v.layout, loops: v.loops });
+      download(r.blob, r.file);
+      app.toast(`Saved ${r.file} · ${r.frames} frame${r.frames > 1 ? 's' : ''}`);
     } catch (e) { app.toast(e.message); }
   };
 
@@ -425,7 +434,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
       await project.library.save(name);
       app.toast(`Saved “${name}” in this browser — find it in My Art`);
     } },
-    { id: 'file.library', label: 'My Art (saved drawings)…', icon: 'folder', key: 'Ctrl+Shift+O', run: openLibrary },
+    { id: 'file.library', label: 'My Art (saved drawings)…', icon: 'folder', key: 'Ctrl+Alt+O', run: openLibrary },
     { id: 'file.exportProject', label: 'Download Project (.pp)', run: project.exportProject },
     { id: 'file.exportOra', label: 'Export OpenRaster (.ora, for Krita / GIMP)', run: project.exportOra },
     { id: 'file.share', label: 'Share…', icon: 'upload', run: shareDialog },
@@ -440,8 +449,8 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
       const v = await form('Export PNG at Size', [{ id: 'k', label: 'Scale (hard pixels)', type: 'select', options: SCALES, value: doc().pixelArt ? '8' : '2' }], 'Export');
       if (v) project.exportImage('image/png', +v.k);
     } },
-    { id: 'file.exportSheet', label: 'Export Sprite Sheet…', icon: 'film', run: async () => {
-      const v = await form('Export Sprite Sheet', [
+    { id: 'file.exportSheet', label: 'Export Sprite Sheet PNG…', icon: 'film', run: async () => {   // just the picture; Frame > Export Animation also writes JSON
+      const v = await form('Export Sprite Sheet PNG', [
         { id: 'k', label: 'Scale', type: 'select', options: SCALES, value: '1' },
         { id: 'cols', label: 'Frames per row (0 = one row)', value: 0, min: 0, max: 256 }], 'Export');
       if (v) project.exportSheet(+v.k, Math.round(+v.cols) || 0);
@@ -463,7 +472,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
     { id: 'tab.prev', label: 'Previous Drawing', key: 'Alt+PageUp', run: () => app.tabs?.step(-1) },
     { id: 'file.pack', label: 'Pack Files into a Sheet…', icon: 'grid', run: () => packFiles(app) },
     { id: 'file.exportAse', label: 'Export Aseprite (.aseprite)', run: project.exportAseprite },
-    { id: 'file.exportPsd', label: 'Export Photoshop (.psd)', icon: 'download', run: () => download(encodePSD(doc()), `${doc().name}.psd`) },
+    { id: 'file.exportPsd', label: 'Export Photoshop (.psd)', icon: 'download', run: () => { download(encodePSD(doc()), `${doc().name}.psd`); app.toast(`Exported ${doc().name}.psd`); } },
 
     { id: 'edit.undo', label: 'Undo', key: 'Ctrl+Z', run: () => app.undo() },
     { id: 'edit.redo', label: 'Redo', key: 'Ctrl+Shift+Z', run: () => app.redo() },
@@ -536,12 +545,12 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
     { id: 'anim.dupFrame', label: 'Duplicate Frame', icon: 'copy', key: 'Alt+D', run: () => { app.player.stop(); doc().addFrame(true); timeline.expand(); } },
     { id: 'anim.delFrame', label: 'Delete Frame', icon: 'trash', key: 'Alt+Delete', run: () => { app.player.stop(); doc().deleteFrame(); } },
     { id: 'anim.clearCel', label: 'Blank Cel', icon: 'eraser', run: () => doc().activeLayer && doc().clearCel(doc().activeLayer) },
-    { id: 'anim.holdCel', label: 'Hold Previous Cel', icon: 'last', run: () => doc().activeLayer && doc().holdCel(doc().activeLayer) },
+    { id: 'anim.holdCel', label: 'Hold Previous Cel', icon: 'link', run: () => doc().activeLayer && doc().holdCel(doc().activeLayer) },
     { id: 'view.advanced', label: 'Advanced Options', checked: () => !!app.settings.advanced, run: () => app.setAdvanced(!app.settings.advanced) },
     { id: 'anim.reverse', label: 'Reverse Frames', icon: 'swap', run: () => { app.player.stop(); doc().reverseFrames(); } },
     { id: 'anim.fps', label: 'Frame Rate…', icon: 'play', run: frameRate },
     { id: 'anim.onion', label: 'Onion Skin', icon: 'onion', key: 'F3', checked: () => app.opts.onion, run: () => app.setOpt('onion', !app.opts.onion) },
-    { id: 'anim.tag', label: 'New Tag', icon: 'tag', key: 'F2', run: () => { const r = timeline.tagRange() ?? [doc().frame, doc().frame]; doc().addTag(...r); } },
+    { id: 'anim.tag', label: 'New Tag', icon: 'tag', key: 'F2', run: () => { const r = timeline.tagRange() ?? [doc().frame, doc().frame]; timeline.clearRange(); doc().addTag(...r); } },
     { id: 'anim.export', label: 'Export Animation…', icon: 'film', key: 'Ctrl+Alt+E', run: exportAnim },
     { id: 'anim.import', label: 'Import Frames (image sequence)…', icon: 'upload', run: importFrames },
 
@@ -583,7 +592,7 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
     // Themes: Dark, Light and Paper (calm e-ink colours with a pencil-on-paper feel). view.theme cycles them.
     ...THEMES.map(([id, label, ic]) => ({ id: `theme.${id}`, label: `${label} Theme`, icon: ic, checked: () => app.settings.theme === id, run: () => setTheme(id) })),
     { id: 'view.theme', label: 'Next Theme', icon: 'sun', run: () => setTheme(THEMES[(THEMES.findIndex(t => t[0] === app.settings.theme) + 1) % THEMES.length][0]) },
-    { id: 'view.einkSim', label: 'Simulate E-ink Display', icon: 'paper', checked: () => app.settings.einkSim !== false, run: () => { app.setSetting('einkSim', app.settings.einkSim === false); bus.emit('eink'); } },
+    { id: 'view.einkSim', label: 'Simulate E-ink Display', icon: 'paper', enabled: () => app.settings.theme === 'paper', checked: () => app.settings.theme === 'paper' && app.settings.einkSim !== false, run: () => { app.setSetting('einkSim', app.settings.einkSim === false); bus.emit('eink'); } },
     { id: 'view.focus', label: 'Focus (Full-Screen Canvas)', icon: 'expand', key: 'Tab', checked: () => !!app.focus, run: () => toggleFocus() },
     { id: 'view.fullscreen', label: 'Browser Full Screen', icon: 'fit', checked: () => !!document.fullscreenElement,
       run: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {}) },
@@ -611,8 +620,9 @@ export function defineActions(app, { panels, project, setMode, toggleFocus, setT
   // Icons shown next to menu items (tools, modes and panels set their own).
   const ICON = {
     'file.new': 'file', 'file.open': 'folder', 'file.import': 'image', 'file.save': 'save', 'file.exportProject': 'download', 'file.exportPng': 'image', 'file.exportJpg': 'image',
+    'file.close': 'x', 'file.saveAs': 'save', 'file.saveBrowser': 'folderPlus', 'file.exportOra': 'download', 'file.exportAse': 'download', 'view.advanced': 'sliders',
     'edit.undo': 'undo', 'edit.redo': 'redo', 'edit.cut': 'scissors', 'edit.copy': 'copy', 'edit.paste': 'paste', 'edit.clear': 'eraser', 'edit.clearCanvas': 'trash', 'edit.fill': 'fill', 'edit.shortcuts': 'keyboard', 'edit.settings': 'settings',
-    'image.size': 'image', 'image.canvas': 'crop', 'image.flipH': 'flipH', 'image.flipV': 'flipV', 'image.rotCW': 'rotCW', 'image.rotCCW': 'rotCCW',
+    'image.size': 'image', 'image.canvas': 'crop', 'image.flipH': 'flipH', 'image.flipV': 'flipV', 'image.rotCW': 'rotCW', 'image.rotCCW': 'rotCCW', 'image.rot180': 'rotCW',
     'layer.new': 'plus', 'layer.newGroup': 'folderPlus', 'layer.group': 'folder', 'layer.dup': 'copy', 'layer.del': 'trash', 'layer.mergeDown': 'merge', 'layer.flatten': 'layers', 'layer.clip': 'clip', 'layer.alphaLock': 'alpha',
     'sel.all': 'select', 'sel.none': 'x', 'sel.invert': 'swap', 'sel.feather': 'sparkle',
     'view.in': 'zoom', 'view.out': 'zoomOut', 'view.fit': 'fit', 'view.actual': 'expand', 'view.rotL': 'rotCCW', 'view.rotR': 'rotCW', 'view.resetRot': 'undo',

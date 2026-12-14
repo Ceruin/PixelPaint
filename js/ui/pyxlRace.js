@@ -36,11 +36,18 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 // per scene pixel, ~620 scene px on its short side) and then stays that size — resizing the window
 // or turning the device only scales it along with the page. The layer itself covers the canvas
 // area (it clips the scene and holds the HUD). onSize(W, H) is called once. Shared with the builder.
+// On a phone the tool rail floats over the canvas: the course starts beside it, not under it.
+function clearOfRail(p) {
+  const rail = matchMedia('(max-width: 640px)').matches ? document.querySelector('.zen-strip') : null, q = rail?.getClientRects().length && rail.getBoundingClientRect();
+  if (!q || q.right <= p.left || q.left >= p.left + p.width || q.bottom <= p.top || q.top >= p.top + p.height) return p;
+  const cut = Math.min(q.right + 6 - p.left, p.width - 120);
+  return { left: p.left + cut, top: p.top, width: p.width - cut, height: p.height };
+}
 export function arena(app, layer, cv, onSize) {
   let W = 0, H = 0;
   const a = { scale: 1 };
   const fit = () => {
-    const b = stageBox(app, { page: false }), p = pageRect(app) ?? b, dpr = devicePixelRatio || 1;
+    const b = stageBox(app, { page: false }), p = clearOfRail(pageRect(app) ?? b), dpr = devicePixelRatio || 1;
     Object.assign(layer.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
     if (!W) {
       const dw = Math.round(p.width * dpr), dh = Math.round(p.height * dpr), n = Math.max(1, Math.round(Math.min(dw, dh) / 620));
@@ -89,7 +96,7 @@ export function startRace(pyxl, level = 0, { course = null, mode = 'race', onDon
   const name = custom ? course.name || 'Custom course' : `${title} Race`;
   const layer = h('div.race-layer.course', {}, cv, test ? '' : board,
     h('div.race-head', {}, icon('film'), h('strong', {}, test ? `Test ride · ${name}` : name), again || '', close),
-    h('div.race-foot', {}, cheer, h('small', {}, 'Tap or Space to cheer — it costs stamina')));
+    h('div.race-foot', {}, cheer, h('small', {}, matchMedia('(pointer: coarse)').matches ? 'Tap to cheer — it costs stamina' : 'Tap or Space to cheer — it costs stamina')));
   document.body.append(layer);
   document.body.dataset.game = '';
   // the Pyxls who are racing are out on the course: their usual spots stand empty until they're back

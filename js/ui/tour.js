@@ -16,7 +16,7 @@ const STEPS = [
   ['#menubar [data-action="edit.undo"]', 'Undo', 'Undo and redo. On a tablet: two-finger tap undoes, three-finger tap redoes.'],
   ['.mode-switch', 'Workspaces', 'Draw is for painting and pixel art; Notes is a board for ideas and sketches.'],
   ['#menubar [data-action="view.focus"]', 'Focus', 'Hide everything but the canvas (Tab). The Exit button brings the menus back.'],
-  ['#menubar .menu-title', 'Save & share', 'File has Save to Browser (Ctrl+S), Open from Browser, .pp project files and Share.'],
+  ['#menubar .menu-title', 'Save & share', 'File has Save to Browser for named drawings (find them again in My Art), .pp project files and Share.'],
   ['.mascot', 'That’s me!', 'Click me to feed, play, study or shop. Drag me anywhere — you can even throw me!'],
   [null, 'You’re all set ✿', 'Help ▸ Getting Started brings this tour back any time. Have fun painting!'],
 ];

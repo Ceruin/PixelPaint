@@ -8,11 +8,11 @@ export const DIRECTIONS = [['forward', 'Forward'], ['reverse', 'Reverse'], ['pin
 
 // Plays the document's frames with per-frame durations over the whole timeline or one tag.
 export class Player {
-  constructor(app) { Object.assign(this, { app, playing: false, tag: -1, dir: 1, speed: 1 }); }
+  constructor(app) { Object.assign(this, { app, playing: false, tag: -1, dir: 1, speed: 1 }); bus.on('doc', () => this.stop()); }
   get doc() { return this.app.doc; }
   range() {
-    const d = this.doc, t = d.tags[this.tag];
-    return t ? [t.from, t.to, t.dir] : [0, d.frames.length - 1, this.app.opts.playDir ?? 'forward'];
+    const d = this.doc, t = d.tags[this.tag], N = d.frames.length;
+    return t ? [Math.min(t.from, N - 1), Math.min(t.to, N - 1), t.dir] : [0, N - 1, this.app.opts.playDir ?? 'forward'];   // a tag never plays past the last frame
   }
   toggle() { this.playing ? this.stop() : this.play(); }
   play() {
@@ -24,7 +24,9 @@ export class Player {
   }
   stop() { clearTimeout(this.timer); if (this.playing) { this.playing = false; bus.emit('play', false); } }
   tick() {
-    const d = this.doc, [a, b, mode] = this.range();
+    const d = this.doc;
+    if (d.frames.length < 2) return this.stop();   // undo or delete left one frame: nothing to play
+    const [a, b, mode] = this.range();
     let f = d.frame, n = f + this.dir;
     if (f < a || f > b) n = this.dir > 0 ? a : b;
     else if (n > b || n < a) {
@@ -32,7 +34,7 @@ export class Player {
       else n = this.dir > 0 ? a : b;
     }
     d.setFrame(n);
-    this.timer = setTimeout(() => this.tick(), d.frames[n].duration / this.speed);
+    this.timer = setTimeout(() => this.tick(), d.frames[d.frame].duration / this.speed);
   }
   step(k) { this.stop(); const d = this.doc; d.setFrame((d.frame + k + d.frames.length) % d.frames.length); }
 }
@@ -72,9 +74,11 @@ export async function exportSpriteSheet(frames, name, layout, tags, from) {
   return zip([{ name: `${name}.png`, data: await toBlob(sheet) }, { name: `${name}.json`, data: JSON.stringify(json, null, 1) }], 'application/zip');
 }
 
-// Real-time capture through MediaRecorder (WebM); takes as long as the animation plays.
+// Real-time capture through MediaRecorder (WebM, or MP4 where that is all there is: blob.type says
+// which); takes as long as the animation plays.
 export function exportVideo(frames, loops = 1) {
   return new Promise((res, rej) => {
+    if (!window.MediaRecorder) return rej(new Error('Video recording is not supported in this browser'));
     const c = makeCanvas(frames[0].canvas.width, frames[0].canvas.height), ctx = c.getContext('2d');
     const stream = c.captureStream(30), chunks = [];
     const type = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
@@ -92,4 +96,19 @@ export function exportVideo(frames, loops = 1) {
     };
     next();
   });
+}
+
+// One export from options (the Export Animation dialog and the agent API both use it). Frames: a tag
+// index, or from/to (0-based, inclusive), else all. Resolves to { blob, file, frames }.
+export async function exportAnimation(doc, { format = 'gif', scale = 1, tag = -1, from, to, layout = 'horizontal', loops = 1 } = {}) {
+  const N = doc.frames.length, t = doc.tags[tag], cl = v => Math.max(0, Math.min(N - 1, Math.round(+v) || 0));
+  const a = cl(from ?? t?.from ?? 0), b = Math.max(a, cl(to ?? t?.to ?? N - 1)), name = doc.name || 'animation';
+  const frames = renderFrames(doc, a, b, Math.max(0.05, Math.min(16, +scale || 1)));
+  let blob, file;
+  if (format === 'gif') { blob = exportGIF(frames); file = `${name}.gif`; }
+  else if (format === 'seq' || format === 'png-seq') { blob = await exportPNGSequence(frames, name); file = `${name}-frames.zip`; }
+  else if (format === 'sheet') { blob = await exportSpriteSheet(frames, name, layout, doc.tags, a); file = `${name}-sheet.zip`; }
+  else if (format === 'video') { blob = await exportVideo(frames, Math.max(1, Math.min(20, loops | 0))); file = `${name}.${/mp4/.test(blob.type) ? 'mp4' : 'webm'}`; }
+  else throw new Error(`Unknown format "${format}": use gif, sheet, seq or video`);
+  return { blob, file, frames: frames.length };
 }

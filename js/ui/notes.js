@@ -1,9 +1,10 @@
 import { h, icon, iconBtn } from './dom.js';
 import { idb, local } from '../core/storage.js';
-import { modal, form } from './dialogs.js';
+import { modal, form, toast } from './dialogs.js';
 import { debounce, download, toBlob } from '../core/util.js';
 import { modeTabs } from './modes.js';
 import { bus } from '../core/bus.js';
+import { actions } from '../core/actions.js';
 
 // Notes, after reMarkable's Paper Pro: a library of notebooks (list or thumbnails, sort, search,
 // favourites, tags, trash) and a calm paper page to write on with a few pens, an eraser, a lasso
@@ -134,36 +135,54 @@ function renderPage(ctx, page, template, s = 1, skip) {
   drawTemplate(ctx, template, s);
   for (const st of page.strokes) if (!skip?.has(st)) drawStroke(ctx, st, s);
 }
-const bbox = st => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < st.pts.length; i += 3) { x0 = Math.min(x0, st.pts[i]); x1 = Math.max(x1, st.pts[i]); y0 = Math.min(y0, st.pts[i + 1]); y1 = Math.max(y1, st.pts[i + 1]); } return { x0, y0, x1, y1 }; };
+// a stroke's box, padded by half its drawn width so thick pens sit inside the selection outline
+const bbox = st => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < st.pts.length; i += 3) { x0 = Math.min(x0, st.pts[i]); x1 = Math.max(x1, st.pts[i]); y0 = Math.min(y0, st.pts[i + 1]); y1 = Math.max(y1, st.pts[i + 1]); } const w = (PEN_STYLE[st.pen] ?? PEN_STYLE.fineliner).w * st.size / 2; return { x0: x0 - w, y0: y0 - w, x1: x1 + w, y1: y1 + w }; };
 const inPoly = (x, y, poly) => { let c = false; for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) if ((poly[i + 1] > y) !== (poly[j + 1] > y) && x < (poly[j] - poly[i]) * (y - poly[i + 1]) / (poly[j + 1] - poly[i + 1]) + poly[i]) c = !c; return c; };
 
 export function initNotes(app, sendToCanvas, toDraw) {
   const root = document.getElementById('notes');
   const slot = h('div.board-slot');
   let lib = { notebooks: [] }, view = 'library', book = null, pageIx = 0;
-  const save = debounce(() => idb.set('notebooks', lib), 400);
+  // Saves settle 400ms after the last change, and are flushed at once when the tab hides. A closing
+  // page can drop that last write, so the notebooks changed since the last save are also put in
+  // localStorage then (written at once) and merged back on the next load: a stroke drawn just before
+  // a reload isn't lost.
+  let dirty = false;
+  const changed = new Set();
+  const saveNow = () => { if (dirty) { dirty = false; changed.clear(); idb.set('notebooks', lib); } };
+  const later = debounce(saveNow, 400), save = () => { dirty = true; later(); };
+  addEventListener('pagehide', () => { if (dirty) local.set('pp.nbRescue', [...changed].filter(b => lib.notebooks.includes(b))); saveNow(); });
+  document.addEventListener('visibilitychange', () => document.hidden && saveNow());
   const opts = { sort: local.get('pp.nbSort', 'modified'), grid: local.get('pp.nbGrid', true), filter: 'all', tag: null, q: '' };
   const pen = { pen: 'fineliner', size: 'medium', color: '#1b1d23', ...local.get('pp.nbPen', {}) };
 
   // ================= library =================
-  const thumbs = new Map();
+  const thumbs = new Map();   // id → { modified, url }: one per notebook, redrawn when it changes
   const thumbOf = b => {
-    const key = `${b.id}|${b.modified}`;
-    if (!thumbs.has(key)) { const c = h('canvas', { width: 156, height: 208 }); renderPage(c.getContext('2d'), b.pages[0], b.template, 156 / PW); thumbs.set(key, c.toDataURL()); }
-    return thumbs.get(key);
+    let t = thumbs.get(b.id);
+    if (t?.modified !== b.modified) { const c = h('canvas', { width: 156, height: 208 }); renderPage(c.getContext('2d'), b.pages[0], b.template, 156 / PW); thumbs.set(b.id, t = { modified: b.modified, url: c.toDataURL() }); }
+    return t.url;
   };
-  const listed = () => {
-    let l = lib.notebooks.filter(b => (opts.filter === 'trash' ? b.trashed : !b.trashed) && (opts.filter !== 'favs' || b.fav) && (!opts.tag || b.tags?.includes(opts.tag)) && (!opts.q || b.name.toLowerCase().includes(opts.q.toLowerCase())));
+  const listed = (q = opts.q) => {
+    let l = lib.notebooks.filter(b => (opts.filter === 'trash' ? b.trashed : !b.trashed) && (opts.filter !== 'favs' || b.fav) && (!opts.tag || b.tags?.includes(opts.tag)) && (!q || b.name.toLowerCase().includes(q.toLowerCase())));
     const by = { name: (a, b) => a.name.localeCompare(b.name), created: (a, b) => b.created - a.created, modified: (a, b) => b.modified - a.modified }[opts.sort];
     return l.sort(by);
   };
-  const libEl = h('div.nb-lib'), drawer = h('div.nb-drawer'), shell = h('div.nb-shell', {}, drawer, libEl);
+  const libEl = h('div.nb-lib'), drawer = h('div.nb-drawer');
+  // phones: the drawer slides over the list; tapping the scrim beside it closes it
+  const scrim = h('div.nb-scrim', { onpointerdown: () => drawer.classList.remove('open') }), shell = h('div.nb-shell', {}, drawer, scrim, libEl);
   const renderLibrary = () => {
     const items = listed(), title = opts.filter === 'trash' ? 'Trash' : opts.filter === 'favs' ? 'Favorites' : opts.tag ? `#${opts.tag}` : 'My files';
-    const search = h('input.nb-search', { type: 'search', placeholder: 'Search notebooks', value: opts.q, hidden: !opts.searching, oninput: e => { opts.q = e.target.value; renderItems(); } });
+    const search = h('input.nb-search', { type: 'search', placeholder: 'Search notebooks', value: opts.q, hidden: !opts.searching, oninput: e => { opts.q = e.target.value; renderItems(); },
+      onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); opts.searching = false; opts.q = ''; renderLibrary(); } } });
+    const count = h('span');
     const list = h('div', { className: opts.grid ? 'nb-grid' : 'nb-list' });
     const fresh = !lib.notebooks.some(b => !b.trashed) && opts.filter === 'all' && !opts.tag;
-    const renderItems = () => list.replaceChildren(...(listed().length ? listed().map(item) : fresh ? [] : [h('p.nb-empty', {}, opts.filter === 'trash' ? 'Trash is empty.' : 'Nothing here.')]));
+    const renderItems = () => {
+      const l = listed();
+      count.textContent = opts.q ? `${l.length} of ${listed('').length}` : `${l.length} item${l.length === 1 ? '' : 's'}`;
+      list.replaceChildren(...(l.length ? l.map(item) : fresh ? [] : [h('p.nb-empty', {}, opts.filter === 'trash' ? 'Trash is empty.' : 'Nothing here.')]));
+    };
     libEl.replaceChildren(
       h('header.nb-head', {},
         iconBtn('menu', 'Menu', () => drawer.classList.toggle('open'), { className: 'ibtn nb-menu' }),
@@ -174,8 +193,9 @@ export function initNotes(app, sendToCanvas, toDraw) {
         h('div.nb-acts-top', {},
           iconBtn('zoom', 'Search', () => { opts.searching = !opts.searching; if (!opts.searching) opts.q = ''; renderLibrary(); if (opts.searching) libEl.querySelector('.nb-search').focus(); }, { className: `ibtn${opts.searching ? ' on' : ''}` }),
           iconBtn(opts.grid ? 'menu' : 'grid', opts.grid ? 'List view' : 'Thumbnails', () => { opts.grid = !opts.grid; local.set('pp.nbGrid', opts.grid); renderLibrary(); }),
-          opts.filter !== 'trash' && iconBtn('plus', 'New notebook', newNotebook, { className: 'ibtn nb-add' }))),
-      h('div.nb-sub', {}, h('span', {}, `${items.length} item${items.length === 1 ? '' : 's'}`), search),
+          opts.filter !== 'trash' && iconBtn('plus', 'New notebook', newNotebook, { className: 'ibtn nb-add' }),
+          opts.filter === 'trash' && items.length > 0 && iconBtn('trash', 'Empty trash', emptyTrash))),
+      h('div.nb-sub', {}, count, search),
       fresh ? startPanel() : list);
     renderItems();
     renderDrawer();
@@ -194,13 +214,18 @@ export function initNotes(app, sendToCanvas, toDraw) {
       h('img.nb-thumb', { src: thumbOf(b), alt: '' }),
       h('span.nb-meta', {}, h('b', {}, b.name), h('small', {}, `Page ${Math.min(b.last ?? 1, b.pages.length)} of ${b.pages.length} · ${ago(b.modified)}`), b.tags?.length ? h('small.nb-tags', {}, b.tags.map(t => `#${t}`).join(' ')) : null)),
     h('div.nb-acts', {},
-      b.trashed ? [iconBtn('undo', 'Restore', () => { b.trashed = false; touch(b, true); }), iconBtn('trash', 'Delete forever', async () => { if (await modal('Delete forever?', h('p', {}, `“${b.name}” can’t be recovered.`), [['Cancel', null], ['Delete', 'ok', 'danger']])) { lib.notebooks = lib.notebooks.filter(x => x !== b); save(); renderLibrary(); } })]
+      b.trashed ? [iconBtn('undo', 'Restore', () => { b.trashed = false; touch(b, true); toast(`Restored “${b.name}”`); }), iconBtn('trash', 'Delete forever', async () => { if (await modal('Delete forever?', h('p', {}, `“${b.name}” can’t be recovered.`), [['Cancel', null], ['Delete', 'ok', 'danger']])) { lib.notebooks = lib.notebooks.filter(x => x !== b); save(); renderLibrary(); } })]
         : [iconBtn(b.fav ? 'star' : 'star', b.fav ? 'Unfavorite' : 'Favorite', () => { b.fav = !b.fav; touch(b, true); }, { className: `ibtn${b.fav ? ' on' : ''}` }),
           iconBtn('text', 'Rename', async () => { const v = await form('Rename', [{ id: 'n', label: 'Name', type: 'text', value: b.name }], 'Rename'); if (v?.n?.trim()) { b.name = v.n.trim(); touch(b, true); } }),
-          iconBtn('tag', 'Tags', async () => { const v = await form('Tags', [{ id: 't', label: 'Tags (comma separated)', type: 'text', value: (b.tags ?? []).join(', ') }], 'Save'); if (v) { b.tags = v.t.split(',').map(s => s.trim()).filter(Boolean); touch(b, true); } }),
-          iconBtn('trash', 'Move to trash', () => { b.trashed = true; touch(b, true); })]));
+          iconBtn('tag', 'Tags', async () => { const v = await form('Tags', [{ id: 't', label: 'Tags (comma separated)', type: 'text', value: (b.tags ?? []).join(', ') }], 'Save'); if (v) { b.tags = [...new Set(v.t.split(',').map(s => s.trim()).filter(Boolean))]; touch(b, true); } }),
+          iconBtn('trash', 'Move to trash', () => { b.trashed = true; touch(b, true); toast({ msg: `Moved “${b.name}” to Trash`, action: { label: 'Undo', run: () => { if (lib.notebooks.includes(b)) { b.trashed = false; touch(b, true); } } } }); })]));
+  const emptyTrash = async () => {
+    const n = lib.notebooks.filter(b => b.trashed).length;
+    if (!await modal('Empty trash?', h('p', {}, `${n} notebook${n === 1 ? '' : 's'} will be deleted for good.`), [['Cancel', null], ['Empty trash', 'ok', 'danger']])) return;
+    lib.notebooks = lib.notebooks.filter(b => !b.trashed); save(); renderLibrary();
+  };
   const renderDrawer = () => {
-    const tags = [...new Set(lib.notebooks.flatMap(b => b.tags ?? []))].sort();
+    const tags = [...new Set(lib.notebooks.filter(b => !b.trashed).flatMap(b => b.tags ?? []))].sort();
     const go = (filter, tag = null) => { Object.assign(opts, { filter, tag }); drawer.classList.remove('open'); renderLibrary(); };
     const row = (ic, label, on, fn) => h('button.nb-drow', { type: 'button', className: on ? 'on' : '', onclick: fn }, icon(ic), h('span', {}, label));
     drawer.replaceChildren(...[
@@ -211,7 +236,7 @@ export function initNotes(app, sendToCanvas, toDraw) {
       h('span.nb-dspace'),
       row('trash', 'Trash', opts.filter === 'trash', () => go('trash'))].filter(Boolean));
   };
-  const touch = (b, rerender) => { b.modified = Date.now(); save(); if (rerender) renderLibrary(); };
+  const touch = (b, rerender) => { b.modified = Date.now(); changed.add(b); save(); if (rerender) renderLibrary(); };
 
   async function newNotebook() {
     let pick = 'lined';
@@ -300,13 +325,21 @@ export function initNotes(app, sendToCanvas, toDraw) {
     ctx.restore();
   };
   const commit = () => { redo = []; book.last = pageIx + 1; touch(book); redraw(); syncBar(); };
-  const snap = () => { hist.push({ ix: pageIx, strokes: page().strokes.slice() }); if (hist.length > 100) hist.shift(); };
-  const undo = () => { const s = hist.pop(); if (!s) return; redo.push({ ix: s.ix, strokes: book.pages[s.ix].strokes.slice() }); book.pages[s.ix].strokes = s.strokes; go(s.ix); touch(book); };
-  const redoIt = () => { const s = redo.pop(); if (!s) return; hist.push({ ix: s.ix, strokes: book.pages[s.ix].strokes.slice() }); book.pages[s.ix].strokes = s.strokes; go(s.ix); touch(book); };
-  const go = ix => { pageIx = Math.max(0, Math.min(book.pages.length - 1, ix)); sel = null; pageLabel.textContent = `Page ${pageIx + 1} of ${book.pages.length}`; book.last = pageIx + 1; redraw(); syncBar(); };
+  // undo steps hold the page itself, not its number, so adding, duplicating or deleting pages never
+  // sends an undo to the wrong page (a deleted page's steps are dropped with it)
+  const snap = () => { hist.push({ pg: page(), strokes: page().strokes.slice() }); if (hist.length > 100) hist.shift(); };
+  const swap = (from, to) => { const s = from.pop(); if (!s) return; to.push({ pg: s.pg, strokes: s.pg.strokes.slice() }); s.pg.strokes = s.strokes; go(book.pages.indexOf(s.pg)); touch(book); };
+  const undo = () => swap(hist, redo), redoIt = () => swap(redo, hist);
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.body.dataset.theme === 'paper';
+  const go = ix => {
+    const was = pageIx;
+    pageIx = Math.max(0, Math.min(book.pages.length - 1, ix)); sel = null; pageLabel.textContent = `Page ${pageIx + 1} of ${book.pages.length}`; book.last = pageIx + 1; redraw(); syncBar();
+    // a page turn slides in a touch from the side it came from
+    if (pageIx !== was && view === 'editor' && !calm()) wrap.animate([{ transform: `translateX(${pageIx > was ? 24 : -24}px)`, opacity: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 160, easing: 'ease-out' });
+  };
 
   // ---- pen input ----
-  let tool = 'pen', live = null, lasso = null, drag = null, eraseHit = false;
+  let tool = 'pen', live = null, lasso = null, drag = null, eraseHit = false, erasing = false;   // erasing: with the eraser, or a stylus's eraser end
   const at = e => [...toPage(e.clientX, e.clientY), e.pointerType === 'pen' ? Math.max(0.05, e.pressure) : 0.5];
   const hits = (st, x, y, rad) => { for (let i = 0; i < st.pts.length; i += 3) if ((st.pts[i] - x) ** 2 + (st.pts[i + 1] - y) ** 2 < rad * rad) return true; return false; };
   // ---- fingers: pinch to zoom, twist to turn, drag to move (one finger pans once a pen has been used) ----
@@ -372,7 +405,7 @@ export function initNotes(app, sendToCanvas, toDraw) {
     if (sel?.box && x > sel.box.x0 - 14 && x < sel.box.x1 + 14 && y > sel.box.y0 - 14 && y < sel.box.y1 + 14) { drag = [x, y]; sel.moving = true; sel.d = [0, 0]; redraw(); return; }
     if (sel) { sel = null; syncBar(); }
     if (tool === 'select') { lasso = [x, y]; paint(); return; }
-    if (eraser) { snap(); eraseHit = false; eraseAt(x, y); return; }
+    if (eraser) { snap(); eraseHit = false; erasing = true; eraseAt(x, y); return; }
     live = { pen: pen.pen, size: SIZES.find(s => s[0] === pen.size)[2], color: pen.color, pts: [x, y, p] };
     paint();
   });
@@ -385,7 +418,7 @@ export function initNotes(app, sendToCanvas, toDraw) {
       const [x, y, p] = at(ev);
       if (drag) { sel.d = [x - drag[0], y - drag[1]]; }
       else if (lasso) lasso.push(x, y);
-      else if (tool === 'eraser' || e.buttons & 32) eraseAt(x, y);
+      else if (erasing) eraseAt(x, y);
       else if (live) { const q = live.pts; if ((q.at(-3) - x) ** 2 + (q.at(-2) - y) ** 2 > 2) q.push(x, y, p); }
     }
     paint();
@@ -405,21 +438,33 @@ export function initNotes(app, sendToCanvas, toDraw) {
       const strokes = page().strokes.filter(st => { let n = 0, inside = 0; for (let i = 0; i < st.pts.length; i += 3) { n++; if (inPoly(st.pts[i], st.pts[i + 1], lasso)) inside++; } return inside / n > 0.5; });
       lasso = null; sel = strokes.length ? { strokes, box: unionBox(strokes) } : null; paint(); syncBar(); return;
     }
-    if (tool === 'eraser') { if (eraseHit) commit(); else hist.pop(); return; }
+    if (erasing) { erasing = false; if (eraseHit) commit(); else hist.pop(); return; }
     if (live) { snap(); page().strokes.push(live); live = null; commit(); bus.emit('drew', 'notes'); }
   };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   const unionBox = sts => sts.map(bbox).reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
 
   // ---- selection actions ----
+  // clip: copied strokes, the page they came from and how often they've been pasted there, so each
+  // paste onto that page lands a step further down and right instead of exactly over the original
   let clip = null;
   const clone = sts => sts.map(st => ({ ...st, pts: st.pts.slice() }));
+  const shift = (sts, d) => sts.forEach(st => { for (let i = 0; i < st.pts.length; i += 3) { st.pts[i] += d; st.pts[i + 1] += d; } });
+  const plural = n => `${n} stroke${n === 1 ? '' : 's'}`;
+  const dropSel = () => { snap(); page().strokes = page().strokes.filter(s => !sel.strokes.includes(s)); sel = null; commit(); };
+  const copySel = () => { clip = { strokes: clone(sel.strokes), pg: page(), n: 0 }; toast(`Copied ${plural(clip.strokes.length)}`); };
+  const cutSel = () => { clip = { strokes: clone(sel.strokes), pg: null, n: 0 }; dropSel(); };   // pastes back where it was
+  const dupSel = () => { snap(); const c = clone(sel.strokes); shift(c, 40); page().strokes.push(...c); sel = { strokes: c, box: unionBox(c) }; commit(); };
+  const selBtn = (ic, label, tip, fn) => h('button', { type: 'button', 'data-tip': tip, onclick: fn }, icon(ic), h('span', {}, label));
   const selBar = h('div.nb-selbar', { hidden: true },
-    h('button', { type: 'button', onclick: () => { clip = clone(sel.strokes); } }, icon('copy'), h('span', {}, 'Copy')),
-    h('button', { type: 'button', onclick: () => { clip = clone(sel.strokes); snap(); page().strokes = page().strokes.filter(s => !sel.strokes.includes(s)); sel = null; commit(); } }, icon('scissors'), h('span', {}, 'Cut')),
-    h('button', { type: 'button', onclick: () => { snap(); const c = clone(sel.strokes); c.forEach(st => { for (let i = 0; i < st.pts.length; i += 3) { st.pts[i] += 40; st.pts[i + 1] += 40; } }); page().strokes.push(...c); sel = { strokes: c, box: unionBox(c) }; commit(); } }, icon('copy'), h('span', {}, 'Duplicate')),
-    h('button', { type: 'button', onclick: () => { snap(); page().strokes = page().strokes.filter(s => !sel.strokes.includes(s)); sel = null; commit(); } }, icon('trash'), h('span', {}, 'Delete')));
-  const paste = () => { if (!clip) return; snap(); const c = clone(clip); page().strokes.push(...c); sel = { strokes: c, box: unionBox(c) }; commit(); };
+    selBtn('copy', 'Copy', 'Copy (Ctrl+C)', copySel), selBtn('scissors', 'Cut', 'Cut (Ctrl+X)', cutSel),
+    selBtn('layers', 'Duplicate', 'Duplicate (Ctrl+D)', dupSel), selBtn('trash', 'Delete', 'Delete (Del)', dropSel));
+  const paste = () => {
+    if (!clip) return toast('Nothing to paste: select strokes and copy them first');
+    snap(); const c = clone(clip.strokes);
+    if (clip.pg === page()) shift(c, 40 * ++clip.n);
+    page().strokes.push(...c); sel = { strokes: c, box: unionBox(c) }; commit();
+  };
   const syncBar = () => {
     selBar.hidden = !sel?.box;
     if (sel?.box) { const wr = wrap.getBoundingClientRect(), b = sel.box, pts = [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]].map(([x, y]) => toScreen(x, y)); Object.assign(selBar.style, { left: `${pts.reduce((a, p) => a + p[0], 0) / 4 - wr.left}px`, top: `${Math.max(8, Math.min(...pts.map(p => p[1])) - wr.top - 58)}px` }); }
@@ -465,17 +510,20 @@ export function initNotes(app, sendToCanvas, toDraw) {
   const selB = iconBtn('lasso', 'Select (lasso strokes, then drag, copy or delete)', () => setTool('select'), { className: 'ibtn nb-tool' });
   const undoB = iconBtn('undo', 'Undo', undo), redoB = iconBtn('redo', 'Redo', redoIt);
   const syncTools = () => { penB.classList.toggle('on', tool === 'pen'); eraseB.classList.toggle('on', tool === 'eraser'); selB.classList.toggle('on', tool === 'select'); penB.style.setProperty('--pen-ink', pen.color); };
-  const menuItem = (ic, label, fn) => h('button.nb-mitem', { type: 'button', onclick: () => { closePop(); fn(); } }, icon(ic), h('span', {}, label));
+  const menuItem = (ic, label, fn, disabled = false) => h('button.nb-mitem', { type: 'button', disabled, onclick: () => { closePop(); fn(); } }, icon(ic), h('span', {}, label));
   const exportPage = async () => { const c = h('canvas', { width: PW, height: PH }); renderPage(c.getContext('2d'), page(), book.template); download(await toBlob(c, 'image/png'), `${book.name} p${pageIx + 1}.png`); };
+  const pageToDraw = () => { const c = h('canvas', { width: PW, height: PH }), x = c.getContext('2d'); page().strokes.forEach(st => drawStroke(x, st)); sendToCanvas(c); };
+  const addPage = (strokes = []) => { book.pages.splice(pageIx + 1, 0, { strokes }); touch(book); go(pageIx + 1); };
+  // a page's undo steps go with it; the page is held before the dialog, so keys pressed meanwhile can't change which one
+  const deletePage = pg => { const ix = book.pages.indexOf(pg); if (ix < 0) return; book.pages.splice(ix, 1); hist = hist.filter(s => s.pg !== pg); redo = redo.filter(s => s.pg !== pg); touch(book); go(Math.min(ix, book.pages.length - 1)); };
   const moreB = iconBtn('menu', 'Page menu', e => pop(e.currentTarget,
-    menuItem('plus', 'New page after this', () => { snapBook(); book.pages.splice(pageIx + 1, 0, { strokes: [] }); touch(book); go(pageIx + 1); }),
-    menuItem('copy', 'Duplicate page', () => { book.pages.splice(pageIx + 1, 0, { strokes: clone(page().strokes) }); touch(book); go(pageIx + 1); }),
-    menuItem('paste', 'Paste', paste),
+    menuItem('plus', 'New page after this', () => addPage()),
+    menuItem('copy', 'Duplicate page', () => addPage(clone(page().strokes))),
+    menuItem('paste', 'Paste', paste, !clip),
     menuItem('grid', 'Change template…', changeTemplate),
     menuItem('image', 'Export page as PNG', exportPage),
-    menuItem('brush', 'Send page to Draw as a layer', () => { const c = h('canvas', { width: PW, height: PH }), x = c.getContext('2d'); page().strokes.forEach(st => drawStroke(x, st)); sendToCanvas(c); }),
-    menuItem('trash', 'Delete page', async () => { if (book.pages.length === 1) { snap(); page().strokes = []; return commit(); } if (await modal('Delete this page?', h('p', {}, 'Its writing goes with it.'), [['Cancel', null], ['Delete', 'ok', 'danger']])) { book.pages.splice(pageIx, 1); hist = []; redo = []; touch(book); go(pageIx); } })));
-  const snapBook = () => { hist = []; redo = []; };
+    menuItem('brush', 'Send page to Draw as a layer', pageToDraw),
+    menuItem('trash', 'Delete page', async () => { const pg = page(); if (book.pages.length === 1) { snap(); pg.strokes = []; return commit(); } if (await modal('Delete this page?', h('p', {}, 'Its writing goes with it.'), [['Cancel', null], ['Delete', 'ok', 'danger']])) deletePage(pg); })));
   async function changeTemplate() {
     const v = await form('Template', [{ id: 't', label: 'Template', type: 'select', options: TEMPLATES, value: book.template }], 'Apply');
     if (v) { book.template = v.t; touch(book); redraw(); }
@@ -491,30 +539,104 @@ export function initNotes(app, sendToCanvas, toDraw) {
     toggles,
     undoB, redoB,
     moreB);
+  // Next on the last page adds one, unless that page is still blank (the page number shakes instead)
+  const next = () => {
+    if (pageIx < book.pages.length - 1) return go(pageIx + 1);
+    if (!page().strokes.length) return calm() || pageLabel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(0)' }], { duration: 220 });
+    book.pages.push({ strokes: [] }); touch(book); go(pageIx + 1);
+  };
   const nav = h('div.nb-nav', {},
     iconBtn('chevronLeft', 'Previous page', () => go(pageIx - 1)), pageLabel,
-    iconBtn('chevronRight', 'Next page (adds one at the end)', () => { if (pageIx === book.pages.length - 1) { book.pages.push({ strokes: [] }); touch(book); } go(pageIx + 1); }), zoomLabel);
+    iconBtn('chevronRight', 'Next page (adds one at the end)', next), zoomLabel);
+  // phones: undo / redo move down beside the page arrows, so the top bar fits without scrolling sideways
+  const narrow = matchMedia('(max-width: 560px)');
+  const placeUndo = () => (narrow.matches ? nav.prepend(undoB, redoB) : moreB.before(undoB, redoB));
+  narrow.addEventListener('change', placeUndo); placeUndo();
   const editor = h('div.nb-editor', {}, bar, h('div.nb-stage', {}, wrap, selBar), nav);
   addEventListener('keydown', e => {
-    if (view !== 'editor' || root.hidden || e.target.closest?.('input, textarea')) return;
-    const k = (e.ctrlKey || e.metaKey) && e.key.toLowerCase();
-    if (k === 'z') { e.preventDefault(); e.stopPropagation(); e.shiftKey ? redoIt() : undo(); }
-    else if (k === 'y') { e.preventDefault(); e.stopPropagation(); redoIt(); }
-    else if (k === 'v') { e.preventDefault(); e.stopPropagation(); paste(); }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); snap(); page().strokes = page().strokes.filter(s => !sel.strokes.includes(s)); sel = null; commit(); }
+    // a dialog (Delete this page?, Rename…) has the keys until it closes
+    if (view !== 'editor' || root.hidden || e.target.closest?.('input, textarea') || document.querySelector('.modal-back')) return;
+    const k = (e.ctrlKey || e.metaKey) && e.key.toLowerCase(), stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (k === 'z') { stop(); e.shiftKey ? redoIt() : undo(); }
+    else if (k === 'y') { stop(); redoIt(); }
+    else if (k === 'v') { stop(); paste(); }
+    else if (sel && k === 'c') { stop(); copySel(); }
+    else if (sel && k === 'x') { stop(); cutSel(); }
+    else if (sel && k === 'd') { stop(); dupSel(); }   // and not the browser's bookmark dialog
+    else if (e.key === 'Escape' && (popEl || sel)) { stop(); if (popEl) closePop(); else { sel = null; paint(); syncBar(); } }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); dropSel(); }
     else if (e.key === 'PageDown' || e.key === 'ArrowRight' && !sel) go(pageIx + 1);
     else if (e.key === 'PageUp' || e.key === 'ArrowLeft' && !sel) go(pageIx - 1);
   }, true);
 
+  // the open notebook is remembered, so a reload comes back to it
   function openBook(b) {
-    book = b; view = 'editor'; pageIx = 0; hist = []; redo = []; sel = null; tool = 'pen'; Object.assign(vw, { x: 0, y: 0, z: 1, r: 0 });
+    book = b; view = 'editor'; pageIx = Math.max(0, Math.min(b.pages.length - 1, (b.last ?? 1) - 1)); hist = []; redo = []; sel = null; tool = 'pen'; Object.assign(vw, { x: 0, y: 0, z: 1, r: 0 });
     bar.querySelector('.nb-title').textContent = b.name;
-    root.replaceChildren(editor, slot); document.body.toggleAttribute('data-notebook', true);
-    requestAnimationFrame(() => { fit(); go((b.last ?? 1) - 1); syncTools(); });
+    root.replaceChildren(editor, slot); document.body.toggleAttribute('data-notebook', true); local.set('pp.nbOpen', b.id);
+    go(pageIx);   // right away, so a script can draw at once; fit() redraws at the page's real size next frame
+    requestAnimationFrame(() => { if (book === b) { fit(); go(pageIx); syncTools(); } });
   }
-  function showLibrary() { closePop(); view = 'library'; book = null; document.body.toggleAttribute('data-notebook', false); root.replaceChildren(shell, slot); renderLibrary(); }
+  function showLibrary() { closePop(); view = 'library'; book = null; document.body.toggleAttribute('data-notebook', false); local.set('pp.nbOpen', null); root.replaceChildren(shell, slot); renderLibrary(); }
 
-  idb.get('notebooks').then(s => { if (s?.notebooks) lib = s; showLibrary(); }).catch(showLibrary);
+  let loaded = false;
+  const ready = idb.get('notebooks').then(s => {
+    if (s?.notebooks) lib = s;
+    const rescue = local.get('pp.nbRescue', null);
+    if (rescue?.length) {   // newer than what was saved: the page closed before its last save landed
+      for (const r of rescue) { const i = lib.notebooks.findIndex(b => b.id === r.id); if (i < 0) lib.notebooks.push(r); else if (r.modified > lib.notebooks[i].modified) lib.notebooks[i] = r; }
+      local.set('pp.nbRescue', null); save();
+    }
+    loaded = true; const last = lib.notebooks.find(b => b.id === local.get('pp.nbOpen', null) && !b.trashed);
+    showLibrary(); if (last) openBook(last);
+  }).catch(() => { loaded = true; showLibrary(); });
   root.classList.add('nb');
-  return { slot, toggles, show: on => { root.hidden = !on; if (on && view === 'editor') requestAnimationFrame(fit); } };
+
+  // ---- scripting: PixelPaintAPI.notes (see /llms.txt). Page units: (0, 0) is the page's top-left,
+  // (PW, PH) its bottom-right, whatever the zoom. Changes go through the same undo steps as the pen. ----
+  const fail = m => { throw new Error(m); };
+  const info = b => ({ id: b.id, name: b.name, template: b.template, pages: b.pages.length, tags: [...(b.tags ?? [])], favorite: !!b.fav, trashed: !!b.trashed, created: b.created, modified: b.modified, open: b === book });
+  const need = () => { if (!loaded) fail('notes are still loading: await PixelPaintAPI.notes.ready'); };
+  const open = () => { need(); return book ?? fail('no notebook is open: call notes.open(idOrName) or notes.create(name)'); };
+  const find = w => { need(); return lib.notebooks.find(b => b.id === w) ?? lib.notebooks.find(b => b.name === w) ?? fail(`no notebook ${JSON.stringify(w)}; see notes.list()`); };
+  const oneOf = (v, list, what) => (list.some(x => x[0] === v) ? v : fail(`${what} is ${list.map(x => `'${x[0]}'`).join(', ')}, not ${JSON.stringify(v)}`));
+  const ink = c => (/^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : fail(`color is '#rrggbb', not ${JSON.stringify(c)}`));
+  const pageNo = i => (Number.isInteger(i) && i >= 0 && i < book.pages.length ? i : fail(`page is 0–${book.pages.length - 1} (0-based), not ${JSON.stringify(i)}`));
+  const toNotes = () => app.mode !== 'notes' && actions.run('mode.notes');
+  const api = {
+    ready, width: PW, height: PH,
+    options: () => ({ templates: TEMPLATES.map(t => t[0]), pens: PENS.map(p => p[0]), sizes: SIZES.map(s => s[0]), colors: INKS.map(([color, name]) => ({ color, name })) }),
+    state: () => ({ view: book ? 'notebook' : 'library', notebook: book && { ...info(book), page: pageIx, strokes: page().strokes.length, undo: hist.length, redo: redo.length }, tool, pen: { ...pen } }),
+    list: ({ trashed = false } = {}) => { need(); return lib.notebooks.filter(b => !!b.trashed === !!trashed).map(info); },
+    create(name = `Notebook ${lib.notebooks.length + 1}`, { template = 'lined' } = {}) { need(); oneOf(template, TEMPLATES, 'template'); toNotes(); createBook(template, String(name).trim() || 'Notebook'); return api.state(); },
+    open(idOrName) { const b = find(idOrName); if (b.trashed) fail(`“${b.name}” is in the Trash`); toNotes(); if (b !== book) openBook(b); return api.state(); },
+    close: () => { if (book) showLibrary(); return api.state(); },
+    page: i => { open(); go(pageNo(i)); return api.state(); },
+    addPage: ({ duplicate = false } = {}) => { open(); addPage(duplicate ? clone(page().strokes) : []); return api.state(); },
+    deletePage: (i = pageIx) => { open(); if (book.pages.length === 1) fail('a notebook keeps at least one page: clearPage() empties it'); deletePage(book.pages[pageNo(i)]); return api.state(); },
+    setPen: ({ pen: p = pen.pen, size = pen.size, color = pen.color } = {}) => { Object.assign(pen, { pen: oneOf(p, PENS, 'pen'), size: oneOf(size, SIZES, 'size'), color: ink(color) }); local.set('pp.nbPen', pen); syncTools(); return api.state(); },
+    // points [[x, y, pressure?], …] in page units; pressure 0–1 (0.5 if left out) thickens the pressure pens
+    stroke(points, { pen: p = pen.pen, size = pen.size, color = pen.color } = {}) {
+      open(); oneOf(p, PENS, 'pen'); oneOf(size, SIZES, 'size'); ink(color);
+      if (!Array.isArray(points) || !points.length || !points.every(q => Array.isArray(q) && q.length >= 2 && q.slice(0, 3).every(Number.isFinite))) fail('points is [[x, y], …] or [[x, y, pressure], …] in page units');
+      const pts = points.flatMap(([x, y, q = 0.5]) => [x, y, Math.max(0.05, Math.min(1, q))]);
+      snap(); page().strokes.push({ pen: p, size: SIZES.find(s => s[0] === size)[2], color: color.toLowerCase(), pts }); commit();
+      return api.state();
+    },
+    clearPage: () => { open(); snap(); page().strokes = []; commit(); return api.state(); },
+    undo: () => { open(); undo(); return api.state(); },
+    redo: () => { open(); redoIt(); return api.state(); },
+    // the page as an image (PNG data URL); scale 1 is full size (1404 x 1872)
+    snapshot({ scale = 0.5, page: i = pageIx, type = 'image/png' } = {}) {
+      open(); if (!(+scale > 0 && +scale <= 2)) fail(`scale is above 0 and up to 2, not ${JSON.stringify(scale)}`);
+      const c = h('canvas', { width: Math.round(PW * scale), height: Math.round(PH * scale) });
+      renderPage(c.getContext('2d'), book.pages[pageNo(i)], book.template, +scale); return c.toDataURL(type);
+    },
+    rename: name => { const b = open(); if (!String(name ?? '').trim()) fail('name is a non-empty string'); b.name = String(name).trim(); bar.querySelector('.nb-title').textContent = b.name; touch(b); return api.state(); },
+    setTemplate: t => { const b = open(); b.template = oneOf(t, TEMPLATES, 'template'); touch(b); redraw(); return api.state(); },
+    setTags: tags => { const b = open(); if (!Array.isArray(tags)) fail("tags is an array of strings, e.g. ['work', 'ideas']"); b.tags = [...new Set(tags.map(t => String(t).trim()).filter(Boolean))]; touch(b); return api.state(); },
+    // the current page's ink (no paper) as a new layer in Draw; switches to Draw
+    sendToDraw: () => { open(); pageToDraw(); return api.state(); },
+  };
+  return { slot, toggles, api, show: on => { root.hidden = !on; if (on && view === 'editor') requestAnimationFrame(fit); } };
 }

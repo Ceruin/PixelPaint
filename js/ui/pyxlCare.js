@@ -18,6 +18,7 @@ import { GAMES } from './pyxlGames.js';
 const TABS = [['care', 'Care', 'heart'], ['chart', 'Chart', 'pill'], ['school', 'School', 'bag'], ['games', 'Games', 'star'], ['shop', 'Shop', 'ring']];
 const TOYS = [['ball', 'Ball'], ['bubbles', 'Bubbles'], ['crayons', 'Crayons'], ['box', 'Box'], ['radio', 'Radio'], ['tv', 'TV']];
 const clock = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const KIND_INFO = { exercise: 'Moves & stretches', drawing: 'Pictures she can draw for you' };   // (where a lesson's kind is its name)
 const HAPPY_WORDS = [[60, 'Overjoyed'], [30, 'Happy'], [0, 'Content'], [-30, 'Down'], [-101, 'Miserable']];
 let tab = local.get('pp.pyxlTab', 'care');
 
@@ -103,7 +104,7 @@ export function careBody(pyxl, onPlay) {
         h('div.pc-page.pink', {},
           row('Rings', iconCanvas('ring', 2), ` ${s.rings}`),
           row('Races', `${s.wins} won / ${s.races}`),
-          row('Medals', ...RACES.map(([id, label]) => s.medals[id] != null ? h('span.pc-medal', { className: `m${s.medals[id]}`, 'data-tip': `${label}: ${medalName(s.medals[id])}` }, iconCanvas('medal', 2)) : ''))),
+          row('Medals', ...(RACES.some(([id]) => s.medals[id] != null) ? RACES.map(([id, label]) => s.medals[id] != null ? h('span.pc-medal', { className: `m${s.medals[id]}`, 'data-tip': `${label}: ${medalName(s.medals[id])}` }, iconCanvas('medal', 2)) : '') : [h('span.pc-none', {}, `None yet — try the ${RACES[0][1]} race`)]))),
         // She lives in this browser's storage; a file is the backup (and how she moves to another device).
         h('div.pc-backup', {},
           h('small', {}, `${s.name} is saved in this browser. Keep a backup file in case its data is cleared.`),
@@ -123,7 +124,7 @@ export function careBody(pyxl, onPlay) {
         h('div.pc-focus', {}, iconCanvas('moon', 3), h('small', {}, `Everyone settles down and works along with you, then you all take a break.${s.pomos ? ` ${s.pomos} done.` : ''}`), h('div.pc-focus-btns', {}, [15, 30, 60].map(focusBtn))),
         h('div.pc-label', {}, 'Kindergarten'),
         h('div.pc-lesson', {}, iconCanvas(kind === 'instrument' ? id : kind === 'dance' ? 'note' : kind === 'song' ? 'note' : kind === 'drawing' ? 'crayons' : 'star', 3),
-          h('div', {}, h('b', {}, name), h('small', {}, `${kind[0].toUpperCase()}${kind.slice(1)}${s.learned[id] ? ` · learned${kind === 'song' || kind === 'drawing' ? ` (level ${s.learned[id]}/5)` : ''}` : ''}`)),
+          h('div', {}, h('b', {}, name), h('small', {}, `${name.toLowerCase() === kind ? KIND_INFO[kind] ?? name : `${kind[0].toUpperCase()}${kind.slice(1)}`}${s.learned[id] ? ` · learned${kind === 'song' || kind === 'drawing' ? ` (level ${s.learned[id]}/5)` : ''}` : ''}`)),
           h('button.btn.sm.primary', { type: 'button', disabled: !!at || !pyxl.awake(), onclick: () => pyxl.school() }, h('span.lbl', {}, 'Send to class'))),
         h('div.pc-label', {}, `Learned ${learned.length} / ${LESSONS.length}`),
         h('div.pc-learned', {}, LESSONS.map(([lid, lname]) => h(`span${s.learned[lid] ? '.on' : ''}`, { 'data-tip': lname }, lname))),
@@ -163,12 +164,14 @@ export function careBody(pyxl, onPlay) {
 
   // Tabs are built once; a render only swaps the content of the open tab.
   tabs.append(...TABS.map(([id, label, ic]) => h('button.pc-tab', { type: 'button', role: 'tab', 'data-tip': label, dataset: { tab: id }, onclick: () => { tab = id; local.set('pp.pyxlTab', id); render(); } }, iconCanvas(ic, 2), h('span', {}, label))));
+  let rings = s.rings;   // the wallet pulses when they change
   const render = () => {
     renderTop();
     for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === tab);
     const next = h('div', {}, ...views[tab]().filter(Boolean));
     if (content.dataset.tab !== tab) { content.dataset.tab = tab; content.replaceChildren(...next.childNodes); }
     else morph(content, next);                                          // same tab: update in place
+    if (s.rings !== rings) { const w = content.querySelector('.pc-wallet b'); w?.classList.remove('bump'); void w?.offsetWidth; w?.classList.add('bump'); rings = s.rings; }
   };
   // Re-render at most once a frame, and only while visible (the docked panel may be hidden).
   let raf = 0, stale = false;
@@ -179,16 +182,18 @@ export function careBody(pyxl, onPlay) {
     h('button.btn.sm', { type: 'button', disabled: !pyxl.floating || pyxl.besideMain, 'data-tip': pyxl.floating && !pyxl.besideMain ? 'Back to her spot' : 'She’s home — drag her to carry her anywhere', onclick: () => { pyxl.goHome(); pyxl.react('happy', { say: 'Home sweet home!' }); } }, iconCanvas('house', 2), h('span.lbl', {}, 'Send home')),
     h('button.btn.sm', { type: 'button', className: pyxl.silent ? 'on' : '', 'data-tip': pyxl.silent ? 'Let her talk again' : 'No chatter or reactions (she won’t like it)', onclick: () => pyxl.setSilent(!pyxl.silent) }, icon('mute'), h('span.lbl', {}, pyxl.silent ? 'Quiet: on' : 'Quiet'))));
   const el = h('div.pc-body', {}, top, tabs, content);
-  new IntersectionObserver(([e]) => { if (e.isIntersecting && stale) { stale = false; render(); } }).observe(el);
+  const io = new IntersectionObserver(([e]) => { if (e.isIntersecting && stale) { stale = false; render(); } });
+  io.observe(el);
   render();
   const off = bus.on('pyxl:stats', schedule), timer = setInterval(() => tab === 'school' && schedule(), 1000);
-  el.dispose = () => { off(); clearInterval(timer); };
+  el.dispose = () => { off(); clearInterval(timer); io.disconnect(); };
   return el;
 }
 
 // The popup card: drag it by its header anywhere; pin it to keep it open (it remembers where you
 // left it); or dock it as a regular panel (Draw workspace).
 let card = null;
+const ROOM = 560;   // height kept free for the card below where it opens (most tabs fit)
 // Always ends with no card, even if one was half set up (a stuck `card` meant she could never be opened again).
 const close = () => { const c = card; card = null; try { c?.stop?.(); c?.body?.dispose?.(); } finally { c?.remove(); } };
 export const closeCareCard = close;
@@ -199,7 +204,8 @@ export function openCareCard(pyxl, dock) {
   const saved = local.get('pp.pyxlCard') ?? {}, body = careBody(pyxl, () => !saved.pinned && close());
   const pin = h('button.ibtn.sm', { type: 'button', 'data-tip': 'Pin open', onclick: () => { saved.pinned = !saved.pinned; pin.classList.toggle('on', saved.pinned); local.set('pp.pyxlCard', saved); } }, icon('lock'));
   pin.classList.toggle('on', !!saved.pinned);
-  const head = h('div.pc-head', {}, iconCanvas('heart', 2), h('strong', {}, pyxl.stats.name), h('span.spacer'), pin,
+  const title = h('strong', {}, pyxl.stats.name), offName = bus.on('pyxl:stats', () => { title.textContent = pyxl.stats.name; });   // she may be renamed
+  const head = h('div.pc-head', {}, iconCanvas('heart', 2), title, h('span.spacer'), pin,
     dock && h('button.ibtn.sm', { type: 'button', 'data-tip': 'Dock as a panel', onclick: () => { close(); dock(); } }, icon('window')),
     h('button.ibtn.sm', { type: 'button', 'aria-label': 'Close', onclick: close }, icon('x')));
   card = h('div.pyxl-card', {}, head, body);
@@ -209,17 +215,21 @@ export function openCareCard(pyxl, dock) {
   if (saved.pinned && saved.x != null) place(saved.x, saved.y);
   else {
     const m = pyxl.el.getBoundingClientRect();
-    place(m.left + m.width / 2 > innerWidth / 2 ? m.left - c.width - 8 : m.right + 8, m.bottom - c.height);
+    // room kept below for her tallest tabs, so switching tabs doesn't make the card jump (they scroll inside it instead)
+    place(m.left + m.width / 2 > innerWidth / 2 ? m.left - c.width - 8 : m.right + 8, Math.min(m.bottom - c.height, innerHeight - 8 - Math.min(ROOM, innerHeight - 16)));
   }
   head.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
     head.setPointerCapture(e.pointerId);
     const r = card.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
     head.onpointermove = ev => place(ev.clientX - ox, ev.clientY - oy);
-    head.onpointerup = () => { head.onpointermove = null; const b = card.getBoundingClientRect(); Object.assign(saved, { x: b.left, y: b.top }); local.set('pp.pyxlCard', saved); };
+    head.onpointerup = () => { head.onpointermove = null; const b = card.getBoundingClientRect(); Object.assign(saved, { x: b.left, y: b.top }); local.set('pp.pyxlCard', saved); clampFrom(b.top); };
   });
   const outside = e => { if (card && !saved.pinned && !card.contains(e.target) && !pyxl.el.contains(e.target) && e.target !== pyxl.bubble) close(); };
   addEventListener('pointerdown', outside, true);
-  const stopClamp = keepOnScreen(card);
-  card.stop = () => { stopClamp?.(); removeEventListener('pointerdown', outside, true); };
+  // it scrolls inside from where it sits down to the window's foot (rather than moving up as a tab grows)
+  let stopClamp = null;
+  const clampFrom = y => { stopClamp?.(); stopClamp = keepOnScreen(card, 8, y); };
+  clampFrom(card.getBoundingClientRect().top);
+  card.stop = () => { stopClamp?.(); offName(); removeEventListener('pointerdown', outside, true); };
 }

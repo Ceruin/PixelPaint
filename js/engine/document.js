@@ -19,6 +19,11 @@ const copyOf = src => { const c = makeCanvas(src.width, src.height); c.getContex
 //   BLANK (0) → blank keyframe (shows nothing)
 //   undefined → hold: keeps showing the previous keyframe
 export const BLANK = 0;
+// Tags from a file, kept inside the N frames (a tag past the end would play frames that are not there).
+export const clampTags = (tags, N) => (Array.isArray(tags) ? tags : []).filter(t => t && Number.isFinite(+t.from) && +t.from < N).map(t => {
+  const from = Math.max(0, t.from | 0);
+  return { ...t, from, to: Math.max(from, Math.min(N - 1, t.to | 0)) };
+});
 
 // A raster layer's `canvas` / `ctx` address the current frame's cel, so every tool works per
 // frame unchanged; drawing on a held frame turns it into its own keyframe (a copy of the hold).
@@ -254,6 +259,8 @@ export class Doc {
   deleteFrame(i = this.frame) {
     if (this.frames.length < 2) return;
     this.editFrames('Delete Frame', () => {
+      // a drawing held into the next frame passes to it, so deleting its keyframe keeps what that frame shows
+      for (const l of this.layers) if (l.cels[i] !== undefined && i + 1 < this.frames.length && l.cels[i + 1] === undefined) l.cels[i + 1] = l.cels[i];
       this.frames.splice(i, 1);
       for (const l of this.layers) l.cels.splice(i, 1);
       this.tags = this.tags.filter(t => !(t.from === i && t.to === i)).map(t => ({ ...t, from: t.from > i ? t.from - 1 : t.from, to: t.to >= i ? t.to - 1 : t.to }));
@@ -262,13 +269,25 @@ export class Doc {
   }
   moveFrame(from, to) {
     if (from === to) return;
+    const N = this.frames.length, pos = k => (k === from ? to : from < to && k > from && k <= to ? k - 1 : from > to && k >= to && k < from ? k + 1 : k);
     this.editFrames('Move Frame', () => {
       this.frames.splice(to, 0, ...this.frames.splice(from, 1));
-      for (const l of this.layers) l.cels.splice(to, 0, ...l.cels.splice(from, 1));
+      // resolve holds (as reverseFrames does), move, then hold again where a frame repeats the one before
+      for (const l of this.layers) {
+        const shown = []; for (let i = 0; i < N; i++) shown[i] = l.cels[i] ?? shown[i - 1];
+        shown.splice(to, 0, ...shown.splice(from, 1));
+        l.cels = shown.map((c, i) => (i && c === shown[i - 1] ? undefined : c));
+      }
+      // a tag keeps its other frames wherever they went; a tag of just the moved frame follows it
+      this.tags = this.tags.map(t => {
+        const ks = []; for (let k = t.from; k <= t.to; k++) if (k !== from || t.from === t.to) ks.push(pos(k));
+        return { ...t, from: Math.min(...ks), to: Math.max(...ks) };
+      });
       this.frame = to;
     });
   }
   setDuration(ms, all = false) {
+    if (this.frames.every((f, i) => f.duration === ms || !(all || i === this.frame))) return;   // nothing changes: no undo step
     this.editFrames('Frame Duration', () => this.frames.forEach((f, i) => { if (all || i === this.frame) f.duration = ms; }));
   }
   reverseFrames() {
@@ -289,9 +308,9 @@ export class Doc {
   }
   clearCel(layer) { this.editFrames('Clear Cel', () => { layer.cels[this.frame] = this.blankCel(layer); }); }
   holdCel(layer) { if (this.frame) this.editFrames('Hold Previous', () => { layer.cels[this.frame] = undefined; }); }
-  addTag(from, to) {
+  addTag(from, to, props = {}) {
     const colors = ['#5b8cff', '#ff3b47', '#17c06b', '#ffd23f', '#a445ff', '#ff8a3d'];
-    this.editFrames('New Tag', () => this.tags.push({ name: `Tag ${this.tags.length + 1}`, from, to, color: colors[this.tags.length % colors.length], dir: 'forward' }));
+    this.editFrames('New Tag', () => this.tags.push({ name: `Tag ${this.tags.length + 1}`, from, to, color: colors[this.tags.length % colors.length], dir: 'forward', ...props }));
   }
   editTag(i, props) { this.editFrames('Edit Tag', () => Object.assign(this.tags[i], props)); }
   removeTag(i) { this.editFrames('Delete Tag', () => this.tags.splice(i, 1)); }

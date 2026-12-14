@@ -28,7 +28,7 @@ html.eink-sim body::after { content: ''; position: fixed; inset: 0; z-index: 200
 .eink-flash.go { animation: eink-flash .26s steps(1, end) forwards; }
 @keyframes eink-flash { 0% { opacity: 1; background: #000; } 30% { opacity: 1; background: #fff; } 60% { opacity: .5; background: #fff; } 100% { opacity: 0; } }
 /* e-ink: nothing animates. Listed explicitly (a universal selector here restyled every element on each switch). */
-body[data-theme=paper] :is(.toast, .tooltip, .m-bubble, .pc-track i, .pc-track, .sg-star, .welcome, .wl-card, .wl-art) { transition: none !important; animation: none !important; }
+body[data-theme=paper] :is(.toast, .tooltip, .m-bubble, .pyxl-card, .pc-xp i, .pc-wallet b, .pc-track i, .pc-track, .sg-star, .welcome, .wl-card, .wl-art) { transition: none !important; animation: none !important; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -110,7 +110,8 @@ body[data-theme=paper] #app .brand b i { color: #111 !important; }
 .menu-title:hover, .menu.open .menu-title { color: var(--text); background: var(--panel2); border-color: var(--line); }
 .menu-title .ic { width: 15px; height: 15px; }
 .menu-drop {
-  position: fixed; min-width: 250px; max-height: 78vh; overflow: auto; padding: 4px; z-index: 100;
+  position: fixed; min-width: 250px; max-height: 78vh; overflow: auto; padding: 4px; z-index: 155;   /* over Pyxl's bubble (150), under her card (160) and dialogs */
+  animation: dd-in .1s ease-out;   /* drops in from its button (moves up, so keepOnScreen never pushes it) */
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow);
 }
 .menu-drop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
@@ -124,7 +125,9 @@ body[data-theme=paper] #app .brand b i { color: #111 !important; }
 .menu-item:hover .ic, .menu-item:hover .kbd { color: inherit; }
 .menu-item:disabled { opacity: .4; }
 .menu-item .kbd { color: var(--muted); font-size: 11.5px; }
-.menu-item.checked .kbd { color: var(--accent); font-weight: 700; }
+.menu-item.checked .ic { color: var(--accent); }   /* the tick (menubar.js) */
+.menu-sub .kbd { font-size: 15px; }
+@media (pointer: coarse) { .menu-item:not(.menu-sub) .kbd { display: none; } }   /* no keyboard: shortcuts are noise */
 .group { display: flex; gap: 2px; }
 
 .mode-bar { flex: none; display: flex; align-items: center; gap: 4px; }
@@ -297,6 +300,12 @@ body[data-layout=zen] .float-layer { z-index: 60; }   /* over Focus's bars, like
 .hue-wrap .knob { top: 6px; background: transparent; border-radius: 2px; width: 6px; height: 16px; margin: -8px 0 0 -3px; }
 .picker-row { display: flex; align-items: center; gap: 8px; }
 .picker-row .hex { flex: 1; font-variant-numeric: tabular-nums; }
+.picker-row .hex.bad { animation: hex-shake .3s ease; border-color: var(--danger, #e0485a); }   /* not a colour: shakes, then shows the colour again */
+@keyframes hex-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+.chip.fg.bump, .zen-chip.bump { animation: chip-bump .18s ease-out; }   /* a new colour (colorPanel.js) */
+@keyframes chip-bump { 40% { transform: scale(1.12); } }
+body[data-theme=paper] :is(.chip.bump, .hex.bad, .layer-row.enter) { animation: none; }
+@media (prefers-reduced-motion: reduce) { :is(.chip.bump, .hex.bad, .layer-row.enter) { animation: none; } .layer-row { transition: none; } }
 .swatches { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
 .sw { aspect-ratio: 1; border-radius: 2px; border: 1px solid rgba(0, 0, 0, .25); padding: 0; }
 .sw:hover { outline: 1px solid var(--text); }
@@ -347,8 +356,12 @@ body[data-layout=zen] .float-layer { z-index: 60; }   /* over Focus's bars, like
 .layer-props .slider { grid-column: 1 / -1; }
 .flags { display: flex; gap: 2px; }
 .layer-list { position: relative; flex: 1; overflow: auto; padding: 4px; min-height: 60px; scrollbar-width: thin; }
+.dock .layer-list { min-height: 146px; }   /* docked: always 3 rows to see and drag between (the dock scrolls instead) */
 .layer-row { display: flex; align-items: center; gap: 6px; height: 44px; padding-right: 6px; margin-bottom: 2px; border: 1px solid transparent; border-radius: var(--r); cursor: pointer; touch-action: pan-y; }
-.layer-row.lift { background: var(--panel2); box-shadow: var(--shadow); }   /* held long enough to drag (touch) */
+.layer-row { transition: box-shadow .12s, transform .12s; }
+.layer-row.lift { background: var(--panel2); box-shadow: var(--shadow); transform: scale(1.02); position: relative; z-index: 1; }   /* held long enough to drag (touch) */
+.layer-row.enter { animation: row-in .18s ease-out; }   /* just added, duplicated or moved (layersPanel.js) */
+@keyframes row-in { from { opacity: 0; transform: translateY(-4px); } }
 .layer-row:hover { background: var(--panel2); }
 .layer-row.on { background: var(--panel2); border-color: var(--accent); }
 .layer-row.hidden-layer .layer-name, .layer-row.hidden-layer .thumb-wrap { opacity: .4; }
@@ -414,6 +427,14 @@ body[data-theme=paper] .tour-hole, body[data-theme=paper] .tour-tip { transition
 .modal-back { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgba(8, 10, 14, .55); padding: 16px; }
 .modal { width: min(380px, 100%); max-height: 88vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
 .modal.wide { width: min(560px, 100%); }
+/* a little entrance: dialogs, menus and My Art ease in (not on e-ink, nor with reduced motion) */
+@keyframes pop-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+@keyframes fade-in { from { opacity: 0; } }
+.modal-back { animation: fade-in .12s ease-out; }
+.modal { animation: pop-in .14s ease-out; }
+.gallery { animation: fade-in .14s ease-out; }
+body[data-theme=paper] :is(.modal-back, .modal, .menu-drop, .gallery) { animation: none; }
+@media (prefers-reduced-motion: reduce) { :is(.modal-back, .modal, .menu-drop, .gallery) { animation: none; } }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 4px 0; }
 .lib-item { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel2, var(--bg)); }
 .lib-item.on { border-color: var(--accent); }
@@ -465,13 +486,14 @@ body[data-theme=paper] .pyxl-hang { filter: grayscale(1) contrast(1.15); }
 }
 .m-bubble:empty { display: none; }
 .m-bubble::after { content: ''; position: absolute; left: var(--tail, 50%); top: 100%; transform: translateX(-50%); border: 5px solid transparent; border-top-color: var(--text); }
-.m-bubble:not(:empty) { opacity: 1; }
+.m-bubble:not(:empty) { opacity: 1; animation: m-pop .18s cubic-bezier(.3, 1.6, .6, 1); transform-origin: var(--tail, 50%) 100%; }   /* pops up from its tail (scale, not transform: that places it) */
+@keyframes m-pop { from { scale: .6; opacity: 0; } }
 body[data-theme=paper] .pyxl-canvas { filter: grayscale(1) contrast(1.15); }
 .dock.folded .mascot { width: 38px; height: 44px; }
 .pxicon { image-rendering: pixelated; flex: none; }
 
 /* Pyxl's care card */
-.pyxl-card { position: fixed; z-index: 160; width: min(292px, calc(100vw - 16px)); overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
+.pyxl-card { position: fixed; z-index: 160; width: min(292px, calc(100vw - 16px)); overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); animation: dd-in .14s ease-out; }
 .pc-head { display: flex; align-items: center; gap: 6px; margin: -10px -12px 0; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; }
 .pc-head:active { cursor: grabbing; }
 .pc-body { display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.35; min-width: 0; }
@@ -496,8 +518,8 @@ body[data-theme=paper] .pyxl-canvas { filter: grayscale(1) contrast(1.15); }
 .pc-bar.low span { color: var(--danger); }
 .pc-bar.low .pc-track { animation: pc-blink 1s steps(2) infinite; }
 @keyframes pc-blink { 50% { border-color: var(--danger); } }
-.pc-xp { height: 3px; background: var(--bg); border-radius: 2px; overflow: hidden; }
-.pc-xp i { display: block; height: 100%; background: linear-gradient(90deg, #a445ff, #3b7bff, #17c06b, #ffd23f, #ff3b47); }
+.pc-xp { height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; }
+.pc-xp i { display: block; height: 100%; transition: width .5s ease-out; background: linear-gradient(90deg, #a445ff, #3b7bff, #17c06b, #ffd23f, #ff3b47); }
 .pc-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .pc-actions .btn { justify-content: center; padding: 0 4px; gap: 4px; min-width: 0; font-size: 11.5px; }
 .pc-grid, .pc-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; }
@@ -534,7 +556,10 @@ body[data-theme=paper] .pyxl-canvas { filter: grayscale(1) contrast(1.15); }
 .pc-focus-btns .btn { justify-content: center; }
 .m-bubble:not(:empty) { pointer-events: auto; cursor: pointer; }
 .pc-wallet { display: flex; align-items: center; gap: 6px; }
-.pc-wallet b { font-size: 15px; }
+.pc-wallet b { font-size: 15px; display: inline-block; }
+.pc-wallet b.bump { animation: pc-bump .45s ease-out; }   /* rings changed */
+@keyframes pc-bump { 30% { scale: 1.25; color: #e0a800; } }
+.pc-none { color: var(--muted); font-weight: 400; }
 .pc-wallet small { color: var(--muted); }
 .pc-item.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--bg)); }
 .pc-item.deal { position: relative; }
@@ -575,6 +600,8 @@ body[data-theme=paper] .pc-medal, body[data-theme=paper] .pc-grade { filter: gra
 /* race mini-game */
 .race-layer { position: fixed; z-index: 90; overflow: hidden; background: linear-gradient(#8ccdff 50%, #e8d1a4 50%); }   /* the race fills the canvas area: over the canvas and its floating panels, under menus, popups and dialogs (only drawing is locked) */
 body[data-game] .pyxl-card { visibility: hidden; }
+/* the docked panel stays up: its games wait until this one ends */
+body[data-game] :is(.pc-games, .pc-races, .pc-courses) { pointer-events: none; opacity: .5; }
 .game-arena { position: fixed; z-index: 89; overflow: hidden; background: color-mix(in srgb, var(--stage) 35%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; touch-action: none; }
 .ga-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: var(--hand); }
 .ga-bar { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 3px 4px 3px 12px; max-width: calc(100% - 16px); border-radius: var(--r); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; }
@@ -587,7 +614,7 @@ body[data-game] .pyxl-card { visibility: hidden; }
 .pc-games { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .pc-gtile { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--text); font-size: 11.5px; text-align: left; cursor: pointer; }
 .pc-gtile:hover { border-color: var(--accent); }
-.pc-gtile b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-gtile b { font-weight: 600; overflow: hidden; line-height: 1.15; }   /* (wraps: 'Catch the Stars' is long) */
 .pc-races { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .pc-race { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 30px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--text); font-size: 11.5px; cursor: pointer; }
 .pc-race:hover:not(:disabled) { border-color: var(--accent); }
@@ -664,6 +691,11 @@ body[data-layout=zen] .zen-strip { position: absolute; left: 0; top: 64px; botto
 .zen-act.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .sel-bar { position: fixed; z-index: 120; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: row; width: max-content; height: auto; gap: 2px; padding: 4px; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; box-shadow: var(--shadow); }
 .sel-bar[hidden] { display: none; }
+/* an animation's frames in Focus (zen.js): a small pill at the bottom right, lifted over the selection bar when that shows */
+.zen-frames { position: absolute; right: 0; bottom: max(6px, env(safe-area-inset-bottom)); display: flex; flex-direction: row; align-items: center; gap: 2px; width: max-content; height: auto; padding: 3px 4px; box-shadow: var(--shadow); }
+.zen-frames .ibtn { width: 34px; height: 34px; }
+.zen-fpos { min-width: 7ch; padding: 0 6px 0 2px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+body:has(.sel-bar:not([hidden])) .zen-frames { bottom: 70px; }
 .sel-bar .zen-act { min-height: 48px; min-width: 56px; font-size: 10.5px; }
 .sel-bar .zen-act .ic { width: 20px; height: 20px; }
 .zen-pop.panel { width: max-content; height: auto; }
@@ -713,7 +745,10 @@ body[data-focus] #app > #menubar, body[data-layout=notes][data-focus] #app > .st
 body[data-layout=notes][data-notebook] #app > #menubar { display: none; }
 .nb-toggles { display: contents; }
 /* Notes has no undo history: the bar's undo / redo belong to Draw */
-body[data-layout=notes] #menubar [data-action^="edit."] { display: none; }
+/* Notes has no undo / My Art up here; on wide screens their room is kept, so the Draw | Notes switch stays put under the pointer */
+@media (max-width: 899px) { body[data-layout=notes] #menubar :is([data-action^="edit."], [data-action="file.library"]) { display: none; } }
+@media (min-width: 900px) { body[data-layout=notes] #menubar :is([data-action^="edit."], [data-action="file.library"]) { visibility: hidden; } }
+body[data-layout=notes] #menubar .doc-title { visibility: hidden; }   /* the drawing's name means nothing above the notebooks */
 .board { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab; background-color: var(--stage); background-image: radial-gradient(circle, var(--line) 1px, transparent 1.2px); }
 .board-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .board-slot { position: absolute; right: 10px; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; }
@@ -816,6 +851,8 @@ body[data-theme=paper] .card { box-shadow: none; border: 1.5px solid #111; }
 .quick-sizes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-bottom: 4px; }
 .quick-sizes button { height: 30px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); display: grid; place-items: center; padding: 0; }
 .quick-sizes button.on { border-color: var(--accent); }
+.quick-sizes button:hover { background: var(--panel2); }
+.quick-sizes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .quick-sizes i { display: block; max-width: 22px; max-height: 22px; border-radius: 50%; background: var(--text); }
 .pads { display: flex; flex-direction: column; gap: 8px; }
 .wheel { display: block; width: 100%; max-width: 220px; aspect-ratio: 1; margin: 2px auto; touch-action: none; cursor: var(--cross); }
@@ -839,6 +876,7 @@ body[data-theme=paper] .card { box-shadow: none; border: 1.5px solid #111; }
   color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 4px;
 }
 .text-grip .ic { width: 14px; height: 14px; pointer-events: none; }
+@media (pointer: coarse) { .text-grip { width: 36px; height: 36px; border-radius: 8px; } .text-grip .ic { width: 20px; height: 20px; } }   /* a finger-sized grip (text.js sets it 40px left) */
 
 /* ---------- first-visit welcome ---------- */
 .welcome {
@@ -868,6 +906,7 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .timeline.collapsed .tl-bar { border-bottom: 0; }
 .tl-toggle { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--muted); padding: 0 4px; height: 28px; }
 .tl-toggle:hover { color: var(--text); }
+.tl-count { min-width: 19ch; text-align: left; font-variant-numeric: tabular-nums; }   /* the buttons after it stay put as the frame count changes */
 .tl-sep { width: 1px; height: 22px; background: var(--line); flex: none; }
 .tl-pos { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tl-num { width: 64px; height: 26px; padding: 0 6px; border-radius: var(--r); border: 1px solid var(--line); background: var(--bg); }
@@ -881,7 +920,20 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .tl-frame { display: grid; place-items: center; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); cursor: grab; touch-action: none; font-variant-numeric: tabular-nums; }
 .tl-frame.on { background: var(--accent); color: var(--accent-ink); }
 .tl-frame.sel, .tl-cel.sel { box-shadow: inset 0 -3px 0 var(--accent); }
-.tl-frame.drop { box-shadow: inset 3px 0 0 var(--accent); }
+.tl-frame.drop { box-shadow: inset 3px 0 0 var(--drop, var(--accent)); }   /* lands before this frame */
+.tl-frame.drop-after { box-shadow: inset -3px 0 0 var(--drop, var(--accent)); }   /* lands after it */
+.tl-frame.on { --drop: var(--accent-ink); }   /* the bar still shows on the current (accent) frame */
+.tl-frame.dragging { opacity: .5; cursor: grabbing; }
+.tl-frame.new { animation: tl-pop 180ms ease-out; }   /* a frame just added */
+@keyframes tl-pop { from { transform: scale(.6); opacity: 0; } }
+body[data-theme=paper] .tl-frame.new { animation: none; }
+@media (prefers-reduced-motion: reduce) { .tl-frame.new { animation: none; } }
+/* a bar too long for the screen scrolls: its ends fade where there is more that way (timeline.js) */
+.tl-bar.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.tl-bar.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.tl-bar.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+/* phones: a narrower name column leaves room for frames */
+@media (max-width: 600px) { .timeline { --tl-names: clamp(90px, 28vw, 180px); } .tl-count { min-width: 0; } }
 .tl-cel { display: grid; place-items: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); cursor: pointer; }
 .tl-cel:hover { background: var(--panel2); }
 .tl-cel.col, .tl-cel.row { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -901,6 +953,9 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
   .mode-btn { padding: 0 8px; }
 }
 @media (max-width: 380px) { .brand { display: none; } }
+@media (max-width: 440px) { body[data-layout=paint] .menubar .brand { display: none; } }   /* with Focus off the bar also holds the menu button: the name gives way so nothing runs off the side */
+#menubar { min-width: 0; overflow-x: clip; }   /* nothing in the bar can widen the page */
+.menus-tight .brand, .menus-tight .mode-bar > [data-action="view.theme"], .menus-tight .mode-bar > [data-action="view.focus"] { display: none; }   /* menubar.js fit(): both are in View too */
 
 /* ---------- notes: outline, titles, groups, focus ---------- */
 .notes-main { flex: 1; display: flex; min-height: 0; }
@@ -955,6 +1010,9 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .guide-sec p { margin: 0 0 3px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .update-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 300; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 6px 6px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; box-shadow: var(--shadow); }
 .update-bar > .ic { color: var(--accent); }
+.update-bar > span { min-width: 0; }
+.update-bar .btn, .update-bar .ibtn { flex: none; white-space: nowrap; }   /* the buttons keep their words and the X on a phone */
+@media (max-width: 720px) { .update-bar { bottom: calc(40px + env(safe-area-inset-bottom)); } }   /* clear of the status bar */
 
 /* ---------- Pixel mode (styles in css/pixel.css): it covers our chrome with its own, and Pyxl
    floats over the spot it keeps free in its tool rail ---------- */
@@ -1027,14 +1085,22 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .nb-acts-top .ibtn { width: 36px; height: 36px; }
 .nb .nb-acts-top .nb-add { background: var(--nb-accent); color: var(--accent-ink); }
 .nb .nb-acts-top .nb-add:hover { filter: brightness(1.1); background: var(--nb-accent); }
-.nb-drawer { position: absolute; left: 0; top: 0; bottom: 0; z-index: 6; width: min(260px, 80%); display: none; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--panel); border-right: 1px solid var(--nb-line); box-shadow: var(--shadow); }
-.nb-drawer.open { display: flex; }
+/* phones / tablets: the drawer slides in over the list, over a scrim that closes it when tapped */
+.nb-drawer { position: absolute; left: 0; top: 0; bottom: 0; z-index: 6; width: min(260px, 80%); display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--panel); border-right: 1px solid var(--nb-line); box-shadow: var(--shadow);
+  transform: translateX(-100%); visibility: hidden; transition: transform .18s ease-out, visibility 0s .18s; }
+.nb-drawer.open { transform: none; visibility: visible; transition: transform .18s ease-out; }
+.nb-scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .32); opacity: 0; pointer-events: none; transition: opacity .18s; }
+.nb-drawer.open + .nb-scrim { opacity: 1; pointer-events: auto; }
+body[data-theme=paper] :is(.nb-drawer, .nb-scrim) { transition: none; }
+@media (prefers-reduced-motion: reduce) { :is(.nb-drawer, .nb-scrim) { transition: none; } }
 @media (min-width: 900px) {   /* wide screens: the drawer is a sidebar that stays */
-  .nb-drawer { position: static; display: flex; flex: none; width: 230px; box-shadow: none; }
+  .nb-drawer { position: static; display: flex; flex: none; width: 230px; box-shadow: none; transform: none; visibility: visible; transition: none; }
+  .nb-scrim { display: none; }
   .nb-head .nb-menu { display: none; }
 }
 .nb-drow { display: flex; align-items: center; gap: 12px; padding: 12px 12px; border: 0; border-radius: 4px; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .nb-drow.on { background: var(--nb-accent); color: var(--accent-ink); }
+.nb-drow:not(.on):hover { background: var(--panel2); }
 .nb-dlabel { padding: 12px 12px 2px; font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: var(--nb-muted); }
 .nb-dspace { flex: 1; }
 .nb-new { display: flex; flex-direction: column; gap: 10px; }
@@ -1043,6 +1109,7 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .nb-tpl { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border: 2px solid transparent; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .nb-tpl canvas { width: 72px; height: 96px; border: 1px solid #bdbbb4; border-radius: 2px; }
 .nb-tpl.on { border-color: var(--accent); }
+.nb-tpl:not(.on):hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 /* the page */
 .nb-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .nb-bar { display: flex; align-items: center; gap: 4px; padding: 5px 10px; background: var(--paper); border-bottom: 1px solid var(--nb-line); }   /* same height as Draw's top bar */
@@ -1073,7 +1140,15 @@ body[data-layout=zen] #app > .timeline, body[data-layout=notes] #app > .timeline
 .nb-choice canvas { width: 64px; height: 28px; border-radius: 2px; }
 .nb-ink { display: block; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--ink); }
 .nb-mitem { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
-.nb-mitem:hover { background: var(--panel2); }
+.nb-mitem:not(:disabled):hover { background: var(--panel2); }
+.nb-mitem:disabled { opacity: .4; cursor: default; }
+/* popovers and the selection bar ease in (the bar only fades: its transform centres it) */
+@keyframes nb-pop-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes nb-fade-in { from { opacity: 0; } }
+.nb-pop { animation: nb-pop-in .12s ease-out; }
+.nb-selbar { animation: nb-fade-in .12s ease-out; }
+body[data-theme=paper] :is(.nb-pop, .nb-selbar) { animation: none; }
+@media (prefers-reduced-motion: reduce) { :is(.nb-pop, .nb-selbar) { animation: none; } }
 .nb .board-slot { position: absolute; right: 12px; bottom: 60px; z-index: 3; }
 .gallery { position: fixed; inset: 0; z-index: 180; display: flex; background: var(--stage); color: var(--text); --paper: var(--panel); --ink: var(--text); --nb-line: var(--line); --nb-muted: var(--muted); --nb-accent: var(--accent); }
 .gallery .nb-sort.on { color: var(--nb-accent); font-weight: 700; }
@@ -1114,6 +1189,15 @@ section.panel[data-panel]:not([data-panel=tools]) { container: panel / inline-si
 }
 @media (max-width: 560px) { .nb-title { font-size: 0; } }   /* a clipped letter or two reads as a glitch: keep the gap, drop the name */
 @media (max-width: 420px) { .nb-bar { gap: 2px; padding: 5px 6px; } .nb-bar .mode-btn { padding: 0 6px; } }
+/* phones: the notebook bar fits with no sideways scroll - undo / redo move down by the page arrows
+   (notes.js), Focus steps aside (an open notebook already fills the screen) and the buttons slim down */
+@media (max-width: 560px) {
+  .nb-bar { gap: 2px; padding: 5px 4px; }
+  .nb-bar .ibtn { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+  .nb-bar [data-action="view.focus"] { display: none; }
+  .nb-nav { gap: 6px; }
+  .nb-nav .ibtn:disabled { opacity: .3; }
+}
 
 /* eyedropper: new colour over old, held above the fingertip; pops when the pick lands */
 .pick-loupe { position: fixed; z-index: 500; width: 64px; height: 64px; margin: -104px 0 0 -32px; border-radius: 50%; pointer-events: none;
@@ -1155,7 +1239,10 @@ body:not([data-advanced]) .adv-only { display: none !important; }
   .dock.folded .toolbar .tool.all.gstart:not(:first-child) { margin-top: 5px; }   /* a little air between groups */
 }
 /* The right dock: Layers takes the room its rows need (up to half), Brushes gets the rest. */
-.dock .panel[data-panel=layers]:not(.collapsed) { flex: 0 1 auto; min-height: 200px; max-height: 50%; }
+.dock .panel[data-panel=layers]:not(.collapsed) { flex: 0 1 auto; min-height: 290px; max-height: max(50%, 290px); }
+/* on a short screen the colour panel (its palette scrolls) and History give way before Layers does */
+.dock .panel[data-panel=color]:not(.collapsed):not(.flyout) { flex: 0 1 auto; min-height: 258px; }   /* the square, hue and hex row stay */
+.dock .panel[data-panel=history]:not(.collapsed):not(.flyout) { flex: 0 1 auto; min-height: 120px; }
 .dock .panel[data-panel=brushes]:not(.collapsed) { flex: 1 1 260px; min-height: 220px; }
 /* Slimmer panel headers. */
 .panel-head { height: 26px; padding: 0 2px 0 8px; gap: 5px; }
@@ -1282,7 +1369,7 @@ body:not([data-advanced]) .adv-only { display: none !important; }
 .vox-modal .st-keys{display:flex; flex-wrap:wrap; gap:3px;}
 .vox-modal .st-key{width:26px; height:24px; padding:0;}
 .vox-modal .st-key.on{background:var(--accent2); border-color:var(--accent2); color:#fff;}
-@media (max-width: 640px) { .vox-modal :is(.vx-wrap, .st-wrap) { flex-direction: column; } .vox-modal :is(.vx-ctl, .st-side) { width: auto; } .vox-modal .st-view { height: 300px; } }
+@media (max-width: 640px) { .vox-modal :is(.vx-wrap, .st-wrap) { flex-direction: column; } .vox-modal :is(.vx-ctl, .st-side) { width: auto; } .vox-modal .st-view { flex: none; height: auto; min-height: min(55vh, 300px); } }
 /* ---------- document tabs ---------- */
 .stage-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .stage-col > .stage { flex: 1; min-height: 0; }

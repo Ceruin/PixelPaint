@@ -161,9 +161,13 @@ async function player(id, name, onDelete) {
   };
   const lenSel = h('select', { onchange: () => { length = +lenSel.value; pos = 0; info(); } }, LENGTHS.map(([v, l]) => h('option', { value: v, selected: v === length }, l)));
   const holdT = h('input', { type: 'checkbox', checked: hold, onchange: () => { hold = holdT.checked; } });
-  const span = (idx.last ?? Date.now()) - (idx.start ?? Date.now()), mins = Math.max(1, Math.round(span / 60000));
+  const span = (idx.last ?? Date.now()) - (idx.start ?? Date.now()), mins = Math.round(span / 60000);
   const infoEl = h('span.muted');
-  const info = () => { const { seq, ms } = plan(); infoEl.textContent = `${N} snapshots over ${mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`} · plays in ${Math.round(seq.length * ms / 1000)} s`; };
+  // a short recording says so (under a minute), and a length it cannot fill (each snapshot shows 250 ms at most) says why it plays shorter
+  const info = () => {
+    const { seq, ms } = plan(), secs = Math.max(1, Math.round(seq.length * ms / 1000)), took = span < 60000 ? 'under a minute' : mins < 60 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`;
+    infoEl.textContent = `${N} snapshots over ${took} · plays in ${secs} s${secs < length - 1 ? ` (too few snapshots to fill ${lenSel.selectedOptions[0]?.textContent ?? `${length} s`})` : ''}`;
+  };
   info();
 
   // the export: a video (MP4 where the browser can make one, else WebM) with every snapshot in it

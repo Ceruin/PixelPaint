@@ -42,11 +42,15 @@ export class Viewport {
   toDoc(sx, sy) { return this.inverse.transformPoint({ x: sx, y: sy }); }
   toScreen(x, y) { return this.matrix.transformPoint({ x, y }); }
 
+  // `insets()` (set by the UI) gives the screen edges that bars float over (Focus), so the picture fits beside them.
   fit() {
-    const { doc, cw, ch } = this, pad = cw < 600 ? 16 : 48, z = Math.min((cw - pad) / doc.w, (ch - pad) / doc.h);
+    const { doc, cw, ch } = this, { l = 0, t = 0, r = 0, b = 0 } = this.insets?.() ?? {}, w = cw - l - r, ht = ch - t - b;
+    const pad = w < 600 ? 16 : 48, z = Math.min((w - pad) / doc.w, (ht - pad) / doc.h);
     // pixel canvases fit at a whole-number zoom so every pixel is the same size on screen
-    this.set(doc.pixelArt && z >= 1 ? Math.min(ZOOM_LEVELS.at(-1), Math.floor(z)) : Math.min(z, 4), 0, cw / 2, ch / 2, { x: doc.w / 2, y: doc.h / 2 });
+    this.set(doc.pixelArt && z >= 1 ? Math.min(ZOOM_LEVELS.at(-1), Math.floor(z)) : Math.min(z, 4), 0, l + w / 2, t + ht / 2, { x: doc.w / 2, y: doc.h / 2 });
+    this.fitted = this.viewKey();
   }
+  viewKey() { return `${this.zoom},${this.rot},${this.x},${this.y}`; }   // fitted === viewKey(): still as fit() left it
 
   // Sets zoom/rotation while keeping doc point under screen point (sx, sy).
   set(zoom, rot, sx = this.cw / 2, sy = this.ch / 2, anchor = this.toDoc(sx, sy)) {
@@ -279,8 +283,10 @@ export class Viewport {
     }, 20000);
     // Keep the page centred. The whole view repaints: shifting the old picture by copying the canvas
     // onto itself left black blocks on phone GPUs after a few rotations.
+    const fitted = this.fitted === this.viewKey();
     this.x += (r.width - this.cw) / 2; this.y += (r.height - this.ch) / 2;
     this.cw = r.width; this.ch = r.height;
+    if (fitted) this.fitted = this.viewKey();   // centring a fitted view keeps it counted as fitted
     this.m = this.inv = null;
     bus.emit('view', this);
     this.redraw();

@@ -35,6 +35,7 @@ function readDoc() {
   flat = frames[d.frame].canvas;
 }
 function openModal(o) {
+  if (root) closeModal(false);   // one at a time: a second open replaces the first
   return new Promise(resolve => {
     modalResolve = resolve;
     const done = v => closeModal(v);
@@ -48,12 +49,18 @@ function openModal(o) {
     const cancel = root.querySelector('[data-v="0"]');
     if (o.cancel === false) cancel.remove(); else cancel.textContent = o.cancelText || 'Cancel';   // the studio has only Done
     root.querySelectorAll('.modal-foot button').forEach(b => { b.onclick = () => done(b.dataset.v === '1'); });
-    root.addEventListener('keydown', e => { if (e.key === 'Escape') done(false); });
+    // Escape (heard on the window: the backdrop never has focus) or a tap on the backdrop cancels, like every dialog
+    escKey = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-back')].at(-1) === root) { e.preventDefault(); done(false); } };
+    addEventListener('keydown', escKey, true);
+    root.addEventListener('pointerdown', e => e.target === root && done(false));
     document.body.append(root);
+    root.querySelector('[data-v="1"]').focus({ preventScroll: true });
   });
 }
+let escKey = null;
 function closeModal(result) {
   if (!root) return;
+  removeEventListener('keydown', escKey, true);
   root.remove(); root = null;
   const r = modalResolve; modalResolve = null;
   r?.(result);
@@ -302,7 +309,7 @@ async function showVoxelDialog(){
     if(v==="none"){ setVoxSide(null); rebuild(); }
     else if(v.startsWith("frame:")){ setVoxSide(frameToVoxCanvas(frames[+v.slice(6)])); rebuild(); }
     else if(v==="file"){ loadImg(c=>{ setVoxSide(c); rebuild(); }); } };
-  $("#vxStudio").onclick=()=>{ const m=vx.model||buildVoxels(); if(!m){ showToast("Nothing to build a model from.","error"); return; }
+  $("#vxStudio").onclick=()=>{ const m=vx.model||buildVoxels(); if(!m||!m.vox?.some(Boolean)){ showToast("Draw a sprite first — the studio builds 3D from your picture","info"); return; }
     closeModal(false); openVoxelStudio(m); };
   const ok=await p;
   if(ok) exportVoxelDirections();
@@ -418,7 +425,7 @@ function openStudioFromSprite(){
   if(!frames.length){ showToast("Draw a front view first.","info"); return; }
   vx.front=imgDataOf(flat); vx.depth=clamp(Math.round(W*0.4),3,24);
   vx.mode="round"; vx.side=null; vx.useOutline=true; setVoxBack(null);
-  const m=buildVoxels(); if(!m){ showToast("Nothing to build a model from.","error"); return; }
+  const m=buildVoxels(); if(!m||!m.vox?.some(Boolean)){ showToast("Draw a sprite first — the studio builds 3D from your picture","info"); return; }
   openVoxelStudio(m);
 }
 function openVoxelStudio(model){

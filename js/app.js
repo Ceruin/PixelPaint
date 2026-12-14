@@ -130,14 +130,18 @@ export class App {
 
   symmetry() { return symmetryFns(this.opts.symmetry, this.doc.w / 2, this.doc.h / 2, this.opts.radial); }
 
+  // The one pixel is copied to a small canvas kept for reading back, so a pick drag doesn't read the big one.
   pickColor(x, y) {
     if (x < 0 || y < 0 || x >= this.doc.w || y >= this.doc.h) return;
     this.view.compose();
-    const d = this.view.comp.getContext('2d').getImageData(x | 0, y | 0, 1, 1).data;
+    const px = this.pickPx ??= (c => c.getContext('2d', { willReadFrequently: true }))(Object.assign(document.createElement('canvas'), { width: 1, height: 1 }));
+    px.clearRect(0, 0, 1, 1); px.drawImage(this.view.comp, x | 0, y | 0, 1, 1, 0, 0, 1, 1);
+    const d = px.getImageData(0, 0, 1, 1).data;
     if (d[3]) this.setColor(rgbToHex(d[0], d[1], d[2]));
   }
 
-  undo() { this.tool.interrupt?.(); if (this.doc.history.undo()) haptics.pulse(10); }
+  // Undo with a stroke or transform still in hand only drops that (pending() = uncommitted work; the bucket and wand keep a Promise there instead).
+  undo() { if (typeof this.tool.pending === 'function' && this.tool.pending()) return this.tool.interrupt?.(); this.tool.interrupt?.(); if (this.doc.history.undo()) haptics.pulse(10); }
   redo() { this.tool.interrupt?.(); if (this.doc.history.redo()) haptics.pulse(10); }
 
   toast(msg, action) { bus.emit('toast', action ? { msg, action } : msg); }

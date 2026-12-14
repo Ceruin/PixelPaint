@@ -15,7 +15,8 @@ export function statusbar(app, el, canvas) {
   // a zoom slider (log scale, like Krita's) and the view's turn, which resets on click
   const zlo = Math.log(ZOOM_LEVELS[0]), zhi = Math.log(ZOOM_LEVELS.at(-1));
   const zs = h('input.st-zslider', { type: 'range', min: 0, max: 1000, 'aria-label': 'Zoom', 'data-tip': 'Zoom',
-    oninput: () => app.view.set(Math.exp(zlo + (zhi - zlo) * zs.value / 1000), app.view.rot) });
+    oninput: () => { zfill(); app.view.set(Math.exp(zlo + (zhi - zlo) * zs.value / 1000), app.view.rot); } });
+  const zfill = () => zs.style.setProperty('--p', `${zs.value / 10}%`);   // the track's filled part follows the thumb
   const rot = h('button.st-btn.st-rot', { type: 'button', 'data-tip': 'View rotation: click to reset', 'data-action': 'view.resetRot', onclick: () => actions.run('view.resetRot') }, icon('rotCW'), h('b', { style: { fontWeight: 400 } }));
   // a pixel canvas says so; click to switch it back to painting (or use Image > Pixel Art Canvas)
   const px = h('button.st-px', { type: 'button', 'data-action': 'image.pixelArt', 'data-tip': 'Pixel art canvas: click to make it a painting canvas', onclick: () => actions.run('image.pixelArt') }, 'Pixel');
@@ -31,7 +32,7 @@ export function statusbar(app, el, canvas) {
   svt.textContent = 'Not saved yet';
   bus.on('view', v => {
     if (document.activeElement !== zin) showZoom();
-    if (document.activeElement !== zs) zs.value = Math.round((Math.log(v.zoom) - zlo) / (zhi - zlo) * 1000);
+    if (document.activeElement !== zs) { zs.value = Math.round((Math.log(v.zoom) - zlo) / (zhi - zlo) * 1000); zfill(); }
     const r = Math.round((((v.rot % 360) + 540) % 360) - 180), txt = `${r}°`;
     if (rot.lastChild.textContent !== txt) rot.lastChild.textContent = txt;
     rot.classList.toggle('turned', r !== 0);

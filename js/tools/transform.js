@@ -49,6 +49,7 @@ export class TransformTool {
   activate() { this.returnTo = this.app.lastTool; this.begin(); }
   deactivate() { this.commit(); }
   interrupt() { this.cancel(); }
+  pending() { return !!(this.s?.changed || this.drag); }   // a moved, not yet applied transform: Ctrl+Z drops just that
 
   begin() {
     const { doc, view } = this.app, layer = doc.activeLayer;
@@ -125,7 +126,7 @@ export class TransformTool {
   }
 
   down(p) {
-    if (!this.s && !this.begin()) { this.app.toast('Nothing to transform on this layer'); return false; }
+    if (!this.s && !this.begin()) { this.app.toast(this.app.doc.activeLayer?.locked ? 'Layer is locked' : 'Nothing to transform on this layer'); return false; }
     const s = this.s, at = this.hit(p);
     if (at.kind === 'away') { this.commit(); this.app.setTool(this.returnTo && this.returnTo !== 'transform' ? this.returnTo : 'brush'); return false; }
     this.drag = { ...at, p0: p, m0: { ...s.m }, M0: this.matrix(), mesh0: s.mesh?.map(q => ({ x: q.x, y: q.y })) };

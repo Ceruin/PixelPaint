@@ -6,7 +6,7 @@ import { addPanels, panelBorder } from './comic.js';
 // the comic-making basics (Krita's word-bubble library / CSP frame borders).
 export const SHAPES = [['rect', 'Rectangle', 'marquee'], ['ellipse', 'Ellipse', 'ellipse'], ['line', 'Line', 'minus'], ['bubble', 'Speech bubble', 'bubble'], ['thought', 'Thought bubble', 'sparkle'], ['panel', 'Comic panel (cuts a window in the Panels layer)', 'crop']];
 
-function shapePath(kind, a, b) {
+export function shapePath(kind, a, b) {
   const p = new Path2D(), x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
   const cx = x + w / 2, cy = y + h / 2, rx = w / 2, ry = h / 2, on = t => [cx + Math.cos(t) * rx, cy + Math.sin(t) * ry];
   switch (kind) {
@@ -46,7 +46,7 @@ export class ShapeTool {
 
   down(p, e) {
     const layer = this.app.doc.activeLayer;
-    if (!layer || layer.locked) { this.app.toast('Select an unlocked layer'); return false; }
+    if (!layer || layer.locked || !layer.visible) { this.app.toast(layer ? 'Layer is locked or hidden' : 'Select a layer to paint on'); return false; }
     Object.assign(this, { a: p, b: p, layer });
     this.app.view.overlays.add(this);
     return true;
@@ -84,15 +84,17 @@ export class ShapeTool {
       if (r.w > 8 && r.h > 8) addPanels(doc, [[r.x, r.y, r.w, r.h]]);
       return;
     }
-    const pad = opts.shapeWidth + 8, r = Rect.fromPoints([this.a, this.b]), h = r.h;
-    const box = { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: h * 1.4 + pad * 2 };
+    // the undo box: thought-bubble puffs bulge ~11% past the drag, bubble tails hang to 1.4x its height
+    const pad = opts.shapeWidth + 8, r = Rect.fromPoints([this.a, this.b]), ex = r.w * 0.15, ey = r.h * 0.15;
+    const box = { x: r.x - pad - ex, y: r.y - pad - ey, w: r.w + (pad + ex) * 2, h: r.h * 1.55 + pad * 2 };
     const t = makeCanvas(doc.w, doc.h), tc = t.getContext('2d');
     this.paint(tc);
     if (doc.selection.active) { tc.globalCompositeOperation = 'destination-in'; tc.drawImage(doc.selection.mask, 0, 0); }
-    doc.editPixels('Shape', this.layer, box, ctx => {
+    doc.editPixels('Shape', this.layer, box, (ctx, b) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();   // never outside what undo restores
       ctx.globalCompositeOperation = this.layer.alphaLock ? 'source-atop' : 'source-over';
       ctx.drawImage(t, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
+      ctx.restore();
     });
   }
 

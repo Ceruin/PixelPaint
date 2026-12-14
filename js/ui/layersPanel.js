@@ -97,11 +97,18 @@ export function layersPanel(app) {
   };
 
   // Rebuilding the rows keeps the list where it was, then only nudges it to show the active layer.
+  // the active row slides in when it is new (added, duplicated) or has just moved (seen = the last render)
+  // (renders that follow at once, as one change often emits 'layers' twice, keep it)
+  let seen = { doc: null, order: [] }, enter = { node: null, t: 0 };
   const render = () => {
     const top = list.scrollTop;
     list.replaceChildren(...rows().map(row), marker);
     list.scrollTop = top;
     const act = [...list.children].find(r => r.node === doc().active);
+    const order = [...list.children].map(r => r.node).filter(Boolean);
+    if (act && seen.doc === doc() && seen.order.indexOf(act.node) !== order.indexOf(act.node)) enter = { node: act.node, t: performance.now() };
+    if (act && act.node === enter.node && performance.now() - enter.t < 60) act.classList.add('enter');
+    seen = { doc: doc(), order };
     if (act) { const a = act.getBoundingClientRect(), l = list.getBoundingClientRect(); if (a.top < l.top) list.scrollTop -= l.top - a.top; else if (a.bottom > l.bottom) list.scrollTop += a.bottom - l.bottom; }
     updateThumbs();
     syncProps();
@@ -147,6 +154,8 @@ export function layersPanel(app) {
     const move = ev => {
       if (!held) { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) >= 6) stop(); return; }   // moved first: that's a scroll
       if (!target && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      const lb = list.getBoundingClientRect();   // near the list's top or bottom edge: scroll it along
+      if (ev.clientY < lb.top + 28) list.scrollTop -= 10; else if (ev.clientY > lb.bottom - 28) list.scrollTop += 10;
       const el = [...list.querySelectorAll('.layer-row')].find(r => { const b = r.getBoundingClientRect(); return ev.clientY >= b.top && ev.clientY < b.bottom; });
       if (!el) return;
       const b = el.getBoundingClientRect(), rel = (ev.clientY - b.top) / b.height, tn = el.node;
@@ -185,6 +194,14 @@ export function layersPanel(app) {
     iconBtn('copy', 'Duplicate', () => actions.run('layer.dup'), { 'data-action': 'layer.dup' }),
     iconBtn('merge', 'Merge down', () => actions.run('layer.mergeDown'), { 'data-action': 'layer.mergeDown' }),
     iconBtn('trash', 'Delete layer', () => actions.run('layer.del'), { 'data-action': 'layer.del' }));
+  // Merge down needs a plain layer below; the last layer can't be deleted: grey them out then
+  // (done here, not as action.enabled, so Ctrl+E is still kept from the browser)
+  const syncFoot = () => {
+    const d = doc(), n = d?.active, l = d?.activeLayer, p = n && d.parentOf(n), lp = l && d.parentOf(l);
+    foot.querySelector('[data-action="layer.del"]').disabled = !p || (p === d.root && p.children.length === 1);
+    foot.querySelector('[data-action="layer.mergeDown"]').disabled = lp?.children[lp.children.indexOf(l) - 1]?.type !== 'layer';
+  };
+  bus.on('layers', syncFoot); bus.on('history', syncFoot); queueMicrotask(syncFoot);
 
   return h('div.layers', {}, h('div.layer-props', {}, blend, h('div.flags', {}, flags), opacity.el, cameraControls(app)), list, foot);
 }

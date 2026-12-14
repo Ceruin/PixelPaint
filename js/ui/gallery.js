@@ -15,7 +15,7 @@ export async function showGallery(project) {
   root.append(page);
   document.body.append(root);
   const close = () => { root.remove(); removeEventListener('keydown', key, true); };
-  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const key = e => { if (e.key === 'Escape' && !document.querySelector('.modal-back')) { e.stopPropagation(); close(); } };   // a Rename / Delete dialog closes first
   addEventListener('keydown', key, true);
   const open = id => { close(); project.library.open(id); };
   const act = id => { close(); actions.run(id); };
@@ -50,7 +50,7 @@ export async function showGallery(project) {
       ...(recent.length ? [h('div.nb-sub', {}, h('span', {}, 'Recent')), h('div.gal-recent', {}, recent.map(tile))] : []),
       h('div.nb-sub', {}, h('span', {}, `${items.length} drawing${items.length === 1 ? '' : 's'}`), search),
       all.length ? h('div', { className: opts.grid ? 'nb-grid' : 'nb-list' }, items.length ? items.map(tile) : h('p.nb-empty', {}, 'Nothing matches.'))
-        : h('div.nb-start', {}, h('h3', {}, 'Your drawings live here'), h('p', {}, 'Save a drawing with File ▸ Save to Browser (Ctrl+S) and it shows up here, with your most recent ones on top.'),
+        : h('div.nb-start', {}, h('h3', {}, 'Your drawings live here'), h('p', {}, 'Save a drawing with File ▸ Save to Browser and it shows up here, with your most recent ones on top. Open My Art again any time with Ctrl+Alt+O.'),
           h('div.nb-start-btns', {}, h('button.btn.primary', { type: 'button', onclick: () => act('file.new') }, icon('plus'), 'New canvas'), h('button.btn', { type: 'button', onclick: () => act('file.open') }, icon('folder'), 'Open a file'))));
   }
   await render();

@@ -43,8 +43,8 @@ export function initZen(app, panels) {
   // ---- every tool, in a grid ----
   const toolGrid = () => h('div.zen-grid', {}, TOOL_META.filter(([id]) => app.tools[id]).map(([id, label]) =>
     h('button.zen-act', { type: 'button', className: app.tool.id === id ? 'on' : '', onclick: () => { closePop(); app.setTool(id); } }, icon(id === 'assist' ? 'ruler' : id), h('span', {}, label))));
-  const toolsBtn = h('button.ibtn.zen-tools', { type: 'button', 'data-tip': 'All tools', onclick: e => pop(e.currentTarget, toolGrid()) });
-  const chip = h('button.chip.zen-chip', { type: 'button', 'data-tip': 'Color', onclick: e => { closePop(); panels.flyout('color', e.currentTarget); } });
+  const toolsBtn = h('button.ibtn.zen-tools', { type: 'button', 'data-tip': 'All tools', 'aria-label': 'All tools', onclick: e => pop(e.currentTarget, toolGrid()) });
+  const chip = h('button.chip.zen-chip', { type: 'button', 'data-tip': 'Color', 'aria-label': 'Color', onclick: e => { closePop(); panels.flyout('color', e.currentTarget); } });
   const fly = (id, ic, tip) => iconBtn(ic, tip, e => { closePop(); panels.flyout(id, e.currentTarget); });
 
   const layerActs = anchor => pop(anchor, h('div.zen-title', {}, app.doc.activeLayer?.name ?? 'Layer'), h('div.zen-grid', {}, LAYER_ACTS.map(act)));
@@ -82,7 +82,7 @@ export function initZen(app, panels) {
   const used = new Map();
   const recentBox = h('div.zen-sec');
   const renderRecent = () => recentBox.replaceChildren(...recent.filter(id => app.tools[id]).slice(0, 5).map(id =>
-    h('button.ibtn.tool', { type: 'button', className: app.tool.id === id ? 'on' : '', 'data-tip': TOOL_META.find(t => t[0] === id)?.[1], onclick: () => app.setTool(id) }, icon(id === 'assist' ? 'ruler' : id))));
+    h('button.ibtn.tool', { type: 'button', className: app.tool.id === id ? 'on' : '', 'data-tip': TOOL_META.find(t => t[0] === id)?.[1], 'aria-label': TOOL_META.find(t => t[0] === id)?.[1], onclick: () => app.setTool(id) }, icon(id === 'assist' ? 'ruler' : id))));
   const vslider = (label, get, set, min) => {
     const i = h('input.vslider', { type: 'range', min, max: 100, step: 0.1, 'aria-label': label, oninput: () => set(+i.value) });
     const sync = () => { i.value = get(); i.style.setProperty('--p', `${(i.value - min) / (100 - min) * 100}%`); };
@@ -112,7 +112,28 @@ export function initZen(app, panels) {
   ['selection', 'tool', 'doc', 'history', 'mode'].forEach(ev => bus.on(ev, syncSel));
   addEventListener('pointerup', () => requestAnimationFrame(syncSel));
 
-  root.append(top, strip);
+  // ---- an animation's frames (Focus hides the timeline): previous / play / next and where you are ----
+  const fpos = h('span.zen-fpos'), playB = iconBtn('play', 'Play', () => actions.run('anim.play'), { 'data-action': 'anim.play' });
+  const frames = h('div.zen-frames.panel', { hidden: true },
+    iconBtn('chevronLeft', 'Previous frame', () => actions.run('anim.prev')), playB, iconBtn('chevronRight', 'Next frame', () => actions.run('anim.next')), fpos);
+  const syncFrames = () => {
+    const d = app.doc, n = d?.frames.length ?? 1, on = !!app.player?.playing;
+    frames.hidden = n < 2;
+    if (n < 2) return;
+    fpos.textContent = `${d.frame + 1} / ${n}`;
+    if (playB.classList.contains('on') !== on) { playB.replaceChildren(icon(on ? 'pause' : 'play')); playB.classList.toggle('on', on); playB.dataset.tip = playB.ariaLabel = on ? 'Pause' : 'Play'; }
+  };
+  ['frames', 'frame', 'doc', 'play', 'history'].forEach(ev => bus.on(ev, syncFrames)); syncFrames();
+
+  root.append(top, strip, frames);
+  // fitting the picture: on a narrow screen it goes beside the strip and under the top bar, not behind them
+  app.view.insets = () => {
+    if (!strip.offsetParent || innerWidth >= 700) return null;
+    const c = app.view.el.getBoundingClientRect(), s = strip.getBoundingClientRect(), t = top.getBoundingClientRect();
+    return { l: Math.max(0, s.right - c.left), t: Math.max(0, t.bottom - c.top) };
+  };
+  // the bars appear (or change size) after the picture was fitted: fit it again, unless it was moved since
+  new ResizeObserver(() => { const v = app.view; if (v.doc && v.fitted === v.viewKey()) v.fit(); }).observe(strip);
   document.body.append(selBar);
 
   // Touch screens hide scrollbars: fade the strip's ends when there's more to scroll that way.

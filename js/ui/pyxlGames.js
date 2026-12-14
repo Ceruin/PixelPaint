@@ -107,8 +107,9 @@ function stars(pyxl) {
     const lucky = Math.random() < 0.25 * luckOf(pyxl);
     const star = h('button.sg-star', { type: 'button', className: lucky ? 'lucky' : '', style: { left: `${x - 20}px`, top: `${y - 20}px` } }, iconCanvas('star', 4));
     const gone = setTimeout(() => { star.remove(); spawn(); }, 1300 + 900 * luckOf(pyxl));
+    let hit = false;   // a quick double tap counts once (and starts no second stream of stars)
     star.addEventListener('pointerdown', e => {
-      e.stopPropagation(); clearTimeout(gone);
+      e.stopPropagation(); if (hit || over) return; hit = true; clearTimeout(gone);
       caught = Math.min(N, caught + (lucky ? 2 : 1)); a.status(`${caught} / ${N}${lucky ? ' — lucky star!' : ''}`); sfx('pop');
       star.classList.add('pop'); pyxl.burst('sparkle', 2);
       setTimeout(() => { star.remove(); spawn(); }, 180);
@@ -157,7 +158,15 @@ function trace(pyxl) {
     a.status(`Trace it! ${left}s`);
     const timer = setInterval(() => { if (over) return clearInterval(timer); a.status(`Trace it! ${--left}s`); if (left <= 0) { clearInterval(timer); end(false); } }, 1000);
     a.cv.addEventListener('pointerdown', e => { if (over) return; drawing = true; a.cv.setPointerCapture(e.pointerId); ink.push([[e.offsetX, e.offsetY]]); });
-    a.cv.addEventListener('pointermove', e => { if (drawing) ink.at(-1).push([e.offsetX, e.offsetY]); });
+    a.cv.addEventListener('pointermove', e => {   // every sample, gaps filled in: a fast stroke covers what it passes over
+      if (!drawing) return;
+      const s = ink.at(-1);
+      for (const ev of e.getCoalescedEvents?.() ?? [e]) {
+        const [px, py] = s.at(-1), x = ev.offsetX, y = ev.offsetY, n = Math.floor(Math.hypot(x - px, y - py) / (tol / 2));
+        for (let i = 1; i <= n; i++) s.push([px + (x - px) * i / (n + 1), py + (y - py) * i / (n + 1)]);
+        s.push([x, y]);
+      }
+    });
     a.cv.addEventListener('pointerup', () => { drawing = false; if (coverage() > 0.9) end(false); });
   };
   requestAnimationFrame(reveal);
@@ -207,6 +216,17 @@ function colour(pyxl) {
   setTimeout(next, 300);
 }
 
+// The arena's ink mapped onto a drawing-sized canvas, so a kept doodle lands where (and as big as) you drew it.
+function onPage(a) {
+  const v = app?.view, d = app?.doc;
+  if (!v || !d || !document.getElementById('stage')?.offsetParent) return a.cv;   // (Notes: no page to map onto)
+  const c = document.getElementById('view').getBoundingClientRect(), o = h('canvas', { width: d.w, height: d.h }), x = o.getContext('2d');
+  x.setTransform(v.inverse.translate(-c.left, -c.top));   // screen → drawing
+  x.imageSmoothingEnabled = !d.pixelArt;
+  x.drawImage(a.cv, a.box.left, a.box.top, a.w, a.h);
+  return o;
+}
+
 // ---- Draw This!: she names something; you have 30 seconds (keep the drawing if you like it) ----
 const PROMPTS = ['a cat', 'the sun', 'a house', 'a flower', 'a fish', 'a rocket', 'a cake', 'a tree', 'a robot', 'your pet', 'a cloud', 'a ghost', 'a snail', 'a star', 'Pyxl!'];
 function doodle(pyxl) {
@@ -216,7 +236,7 @@ function doodle(pyxl) {
   const done = h('button.btn.sm.primary', { type: 'button' }, 'Done');
   done.onclick = () => end(false);
   a.bar.insertBefore(done, a.bar.lastChild);
-  a.ctx.fillStyle = '#fff'; a.ctx.fillRect(0, 0, a.w, a.h);
+  a.cv.style.background = '#fff';   // white paper behind transparent ink (only the ink is kept)
   a.ctx.strokeStyle = '#1b1d23'; a.ctx.lineWidth = 4; a.ctx.lineCap = a.ctx.lineJoin = 'round';
   a.status(`${left}s`);
   pyxl.react('think', { say: `Draw ${what}!`, force: true });
@@ -232,7 +252,7 @@ function doodle(pyxl) {
     if (!strokes || !pyxl.keepDrawing) return a.done();
     a.status('Keep it?');   // the drawing stays up until you keep it or close
     done.textContent = 'Keep as a layer';
-    done.onclick = () => { pyxl.keepDrawing(a.cv, `Pyxl: ${what}`); a.done(); };
+    done.onclick = () => { pyxl.keepDrawing(onPage(a), `Pyxl: ${what}`); a.done(); };
   };
 }
 

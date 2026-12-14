@@ -20,6 +20,8 @@ if (!/iPad|iPhone|iPod/.test(navigator.userAgent) && !(navigator.platform === 'M
 <link rel="icon" href="icons/icon-32.png?v=9" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=9">
 <link rel="manifest" href="manifest.webmanifest">
+<!-- for AI agents: the scripting API (window.PixelPaintAPI) is described in /llms.txt -->
+<link rel="help" type="text/plain" href="llms.txt">
 <style>
 /* Boot / update splash: inline so it's the very first thing painted, and it stays until the app
    is ready. Every animation is transform-only, so it keeps playing on the compositor while the

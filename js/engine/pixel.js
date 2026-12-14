@@ -14,9 +14,14 @@ export class PixelEngine {
   }
   cell(p) { const o = (this.size - 1) / 2; return [Math.floor(p.x - o), Math.floor(p.y - o)]; }
 
-  begin(p) { this.path = []; this.inked.clear(); this.add(this.cell(p)); }
+  begin(p) { this.path = []; this.inked.clear(); this.move(p); }
   move(p) {
-    const [x1, y1] = this.cell(p), last = this.path.at(-1);
+    let [x1, y1] = this.cell(p);
+    if (!Number.isFinite(x1 + y1)) return;   // a NaN point would never end the line walk below
+    // far-off points are pulled in near the canvas, so the walk stays short
+    const ctx = this.ctx, m = this.size + 1, W = ctx.canvas?.width ?? 1e5, H = ctx.canvas?.height ?? 1e5;
+    x1 = Math.max(-m, Math.min(W + m, x1)); y1 = Math.max(-m, Math.min(H + m, y1));
+    const last = this.path.at(-1);
     if (!last) return this.add([x1, y1]);
     let [x, y] = last;
     const dx = Math.abs(x1 - x), dy = -Math.abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;

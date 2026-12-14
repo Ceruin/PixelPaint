@@ -83,6 +83,7 @@ export function createProject(app) {
       if (handle && !isSpriteProject(f)) doc.fileHandle = handle;
       doc.fileClean = null;
       app.setDoc(doc);
+      if (doc.pixelArt && ['brush', 'smudge'].includes(app.tool.id)) app.setTool('pencil');   // a sprite wants the Pixel Pencil, not a soft brush
       if (pal?.length) { palette.load(pal); app.toast(`Opened with its ${pal.length}-colour palette`); }
       return doc;
     } catch (e) { app.toast(e.message); }
@@ -164,6 +165,8 @@ export function createProject(app) {
     x.imageSmoothingEnabled = false; x.drawImage(c, 0, 0, o.width, o.height);
     return o;
   };
+  // a download says so (on a phone or tablet it is easy to miss)
+  const exported = (blob, name) => { download(blob, name); app.toast(`Exported ${name}`); };
   async function exportImage(type, scale = 1) {
     let c = scaled(flatten(app.doc), scale);
     if (type === 'image/jpeg') {
@@ -171,18 +174,19 @@ export function createProject(app) {
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, j.width, j.height); ctx.drawImage(c, 0, 0);
       c = j;
     }
-    download(await toBlob(c, type, 0.92), `${app.doc.name}.${type === 'image/jpeg' ? 'jpg' : 'png'}`);
+    exported(await toBlob(c, type, 0.92), `${app.doc.name}.${type === 'image/jpeg' ? 'jpg' : 'png'}`);
   }
 
   // Every frame side by side (or in rows of `cols`), for game engines and sprite tools.
   async function exportSheet(scale = 1, cols = 0) {
     const d = app.doc, n = d.frames.length, c1 = cols || n, rows = Math.ceil(n / c1), sheet = makeCanvas(d.w * c1, d.h * rows), x = sheet.getContext('2d');
     for (let f = 0; f < n; f++) x.drawImage(flatten(d, f), (f % c1) * d.w, Math.floor(f / c1) * d.h);
-    download(await toBlob(scaled(sheet, scale), 'image/png'), `${d.name}-sheet.png`);
+    exported(await toBlob(scaled(sheet, scale), 'image/png'), `${d.name}-sheet.png`);
   }
   // A sprite sheet becomes a new pixel canvas with one frame per cell (left to right, top to bottom).
   async function importSheet(file, fw, fh) {
     const img = await createImageBitmap(file), cols = Math.max(1, Math.floor(img.width / fw)), rows = Math.max(1, Math.floor(img.height / fh));
+    if (cols * rows > 1024) { app.toast(`That would be ${cols * rows} frames: try a larger frame size`); return null; }   // tiny frames on a big sheet would hang the tab
     const d = new Doc(fw, fh, { bg: null }), l = d.activeLayer;
     d.name = file.name.replace(/\.\w+$/, '');
     d.frames = []; l.cels = [];
@@ -222,7 +226,7 @@ export function createProject(app) {
       const doc = await withHandle(pack); doc.libId = id;
       app.setDoc(doc);
     },
-    async rename(id, name) { const index = await idb.get('library') ?? {}; if (index[id]) { index[id].name = name; await idb.set('library', index); } if (app.doc.libId === id) app.doc.name = name; },
+    async rename(id, name) { const index = await idb.get('library') ?? {}; if (index[id]) { index[id].name = name; await idb.set('library', index); } app.docs.forEach(d => { if (d.libId === id) d.name = name; }); bus.emit('tabs', app.docs); },   // every open tab of it, and the title box
     async update(id, patch) { const index = await idb.get('library') ?? {}; if (index[id]) { Object.assign(index[id], patch); await idb.set('library', index); } },
     async remove(id) { const index = await idb.get('library') ?? {}; delete index[id]; await idb.set('library', index); await idb.del(`lib:${id}`); if (app.doc.libId === id) app.doc.libId = null; },
   };
@@ -230,7 +234,7 @@ export function createProject(app) {
   // ---- files to share: the finished picture (one merged PNG) and the full project (.pp) ----
   const exportAseprite = async () => {
     if (typeof CompressionStream === 'undefined') return app.toast('This browser can\'t write Aseprite files (try a current Chrome, Edge, Firefox or Safari)');
-    download(await encodeAseprite(app.doc, palette.colors), `${app.doc.name || 'sprite'}.aseprite`);
+    exported(await encodeAseprite(app.doc, palette.colors), `${app.doc.name || 'sprite'}.aseprite`);
   };
   const merged = async () => toBlob(flatten(app.doc), 'image/png');
   const projectFile = async () => new File([await encodePP(app.doc, await merged())], `${app.doc.name || 'painting'}.pp`, { type: 'application/x-pixelpaint' });
@@ -240,6 +244,6 @@ export function createProject(app) {
     saveLocal, restore, restoreTabs, openFile, importLayer, exportAseprite, exportImage, exportSheet, importSheet, library, imageFile, projectFile,
     open: files.open, files,
     exportProject: async () => { download(await projectFile(), `${app.doc.name || 'painting'}.pp`); bus.emit('saved', { auto: false }); },
-    exportOra: async () => download(await encodeORA(app.doc), `${app.doc.name || 'painting'}.ora`),
+    exportOra: async () => exported(await encodeORA(app.doc), `${app.doc.name || 'painting'}.ora`),
   };
 }

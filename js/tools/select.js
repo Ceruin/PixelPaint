@@ -50,7 +50,8 @@ export class WandTool {
     if (!worker) { const m = regionMask(app, p); if (m) doc.selection.apply('Magic Wand', mode, c => c.drawImage(m, 0, 0)); return false; }
     if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return false;
     // flooded in the fill worker, so a big canvas doesn't freeze while every pixel is read back
-    createImageBitmap(sampleSource(app)).then(src => floodInWorker(worker, { w: doc.w, h: doc.h, x, y, rgba: 0xffffffff, tolerance: app.opts.tolerance, contiguous: app.opts.contiguous, wand: true, src }, [src])).then(r => {
+    // kept so scripts (the API) can wait for the selection to land, as with the fill bucket
+    this.pending = createImageBitmap(sampleSource(app)).then(src => floodInWorker(worker, { w: doc.w, h: doc.h, x, y, rgba: 0xffffffff, tolerance: app.opts.tolerance, contiguous: app.opts.contiguous, wand: true, src }, [src])).then(r => {
       if (r.error || !r.fill || app.doc !== doc) { r.fill?.bmp.close(); if (r.error) console.warn('wand failed', r.error); return; }
       doc.selection.apply('Magic Wand', mode, c => c.drawImage(r.fill.bmp, r.fill.bounds.x, r.fill.bounds.y));
       r.fill.bmp.close();

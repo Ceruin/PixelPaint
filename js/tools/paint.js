@@ -57,6 +57,7 @@ export class PaintTool {
   activate() { this.app.view.overlays.add(this); }
   deactivate() { this.cancel(); this.app.view.overlays.delete(this); }
   interrupt() { this.cancel(); }
+  pending() { return !!this.engine; }   // mid-stroke: Ctrl+Z drops the stroke, not the one before
   hover(p) { this.hoverPt = p; this.app.view.redrawOverlays(this); }
   // Screen rect of the brush ring, so moving it repaints only around it.
   bounds(view) {

@@ -39,12 +39,13 @@ import { initCamera } from './ui/camera.js';
 import { openBuilder } from './ui/courseBuilder.js';
 import { readCourseLink, readCourseFile } from './ui/courseShare.js';
 import { careBody, openCareCard } from './ui/pyxlCare.js';
-import { watchForUpdates, hideSplash } from './ui/updates.js';
+import { pyxlApi } from './ui/pyxlApi.js';
+import { watchForUpdates, hideSplash, splashGone } from './ui/updates.js';
 import { initZen } from './ui/zen.js';
 import { initNotes } from './ui/notes.js';
 import { TOOL_META } from './tools/index.js';
 
-const welcome = showWelcome();
+const welcome = showWelcome(false, splashGone);
 loadCustomTips();
 const app = new App($('#view'));
 app.cameraUI = initCamera(app);   // camera folders (multiplane)
@@ -77,11 +78,22 @@ app.tiles = initTiles(app);
 initVoxels(app);
 app.timelapse = initTimelapse(app);
 // scripting for AI agents and automation: see /llms.txt
-app.api = globalThis.PixelPaintAPI = initApi(app);
+app.api = globalThis.PixelPaintAPI = initApi(app, project);
+app.api.notes = notes.api;   // the notebooks: PixelPaintAPI.notes
+app.api.pyxl = pyxlApi(mascot, { setMode: m => setMode(m) });   // Pyxl, her games and races: PixelPaintAPI.pyxl
 panels.add('tiles', 'Tiles', 'tile', tilesPanel(app, app.tiles), { dock: 'right', order: 6, hidden: true });
 // a tilesheet shows its panel when it opens or is made
 const showTiles = d => d?.sheet && !panels.isOpen('tiles') && panels.patch('tiles', { hidden: false, collapsed: false });
-bus.on('doc', showTiles); bus.on('sheet', showTiles);
+const sheeted = new WeakSet();   // drawings already showing a tilesheet
+bus.on('doc', d => { showTiles(d); if (d?.sheet) sheeted.add(d); });
+// a sheet just made: open the Tiles panel even when it sits collapsed (the toast points to it), and bring it into sight
+bus.on('sheet', d => {
+  const p = panels.map.get('tiles'), fresh = d?.sheet && !sheeted.has(d);
+  if (d) d.sheet ? sheeted.add(d) : sheeted.delete(d);
+  if (!fresh || !p) return;
+  if (p.s.hidden || p.s.collapsed) panels.patch('tiles', { hidden: false, collapsed: false });
+  requestAnimationFrame(() => p.el.scrollIntoView?.({ block: 'nearest' }));
+});
 panels.add('brushes', 'Brushes', 'grid', brushLibrary(app), { dock: 'right', order: 2 }, { grow: true });
 panels.add('brushSettings', 'Brush Settings', 'sliders', brushSettings(app), { dock: null, hidden: true, x: 130, y: 16, w: 290, h: 520 });
 panels.add('layers', 'Layers', 'layers', layersPanel(app), { dock: 'right', order: 1 }, { grow: true });
@@ -156,7 +168,7 @@ const showName = () => {
   if (document.activeElement !== docName) docName.value = `${d?.name || 'Untitled'}${project.files.unsaved(d) ? ' •' : ''}`;
   docName.dataset.tip = d?.fileHandle ? `${d.fileHandle.name}${project.files.unsaved(d) ? ': not saved yet (Ctrl+S)' : ': saved'} · click to rename` : 'Drawing name: click to rename';
 };
-bus.on('doc', showName); bus.on('saved', showName); bus.on('history', showName); showName();
+bus.on('doc', showName); bus.on('saved', showName); bus.on('history', showName); bus.on('tabs', showName); showName();
 $('#menubar > .spacer').append(docName);
 // the brush chip always drops the library down under itself, wherever the Brushes panel lives
 optionsBar(app, $('#optionsbar'), e => panels.flyout('brushes', e.currentTarget));
@@ -252,7 +264,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && isTyping(e) && !e.t
 initEink(app, mascot);
 // the drawing you had open (a blank one is 'fresh': opening something replaces it rather than adding a tab)
 const blank = () => Object.assign(new Doc(1920, 1080), { fresh: true });
-const doc = await project.restore().catch(() => null) ?? blank();
+const restored = await project.restore().catch(() => null), doc = restored ?? blank();
 if (!doc.libId) doc.fresh = true;
 app.setDoc(doc);
 // text starts at a size that suits the canvas (a speech bubble on a page, a label on a sprite), until you pick one
@@ -266,6 +278,11 @@ const asked = new URLSearchParams(location.search).get('mode');
 if (asked) history.replaceState(null, '', location.pathname);
 setTheme(app.settings.theme);
 setMode(asked ?? local.get('pp.mode', 'paint'));
+// /pixel/ (the old pixel editor) on a blank start: a small transparent pixel canvas with the Pixel Pencil, not a 1920×1080 page
+if (asked === 'pixel' && !restored && app.doc === doc && !doc.history.done.length) {
+  app.setDoc(Object.assign(new Doc(64, 64, { bg: null }), { fresh: true, pixelArt: true }));
+  app.setTool('pencil');
+}
 globalThis.pixelpaint = app;
 hideSplash(Promise.resolve());
 migrateSpriteStudio(app, project.library).catch(() => {});

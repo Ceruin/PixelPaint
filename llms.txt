@@ -11,38 +11,97 @@ devtools console) and call `window.PixelPaintAPI` (the same object as `window.pi
 - Coordinates are picture pixels: (0, 0) is the top-left of the canvas, whatever the zoom.
 - Colours are `'#rrggbb'`. Opacity and similar values take 0–1 (or 0–100).
 - Every call goes through the normal tools and undo history: `api.undo()` reverses any step.
-- Calls return `api.state()` (or a Promise of it, for `fill`). Bad arguments throw an Error that says what is allowed.
+- Calls return `api.state()`, or a Promise of it for `fill`, `text`, `importImage`, `answer` and a `click`/`drag` with the fill bucket or magic wand (await those). Bad arguments, and painting on a locked or hidden layer, throw an Error that says what is allowed.
+- `api.version` is 2; `api.help()` lists every call by name.
 - Wait for the page to load first: `await page.waitForFunction(() => window.PixelPaintAPI)`.
 
 ### Look
-- `state()` – size, layers (name, blend, opacity, visible, active), tool, colours, brush, selection, last undo step
-- `snapshot({ scale, maxSize, type })` – the picture as a data URL (PNG by default); look at your work often
-- `pixel(x, y)` – `{ color, alpha }` of the finished picture at a point
+- `state()` – size, layers (index 0 is the bottom layer; groups are not listed), tool, colours, brush, `pixel` (the Pixel Pencil's size, on pixel canvases), `symmetry` and `wrap` (these mirror or repeat every stroke), `selection` (true/false) and `selectionBounds` (`{ x, y, w, h }` or null), last `undo` step, `dialog` (the title of a dialog waiting for an answer, else null), `tabs` (open drawings)
+- `snapshot({ scale, maxSize, type, frame })` – the picture as a data URL (PNG by default); look at your work often
+- `pixel(x, y, { frame, layer })` – `{ color, alpha }` of the finished picture at a point (the current frame unless `frame` is given; `layer` (name or index) reads that layer alone)
+- `pixels(x, y, width, height, { frame, layer })` – a block in one read: `{ x, y, width, height, data: [r, g, b, a, …] }` (0–255, row by row); far faster than many `pixel()` calls
 - `exportBlob(type)` – the picture as a Blob
-- `tools()`, `brushes()`, `blendModes()`, `actions()` – what is available
+- `tools()`, `brushes()` (`brushes({ detail: true })` adds size, opacity, flow), `blendModes()`, `actions()` (with `enabled`) – what is available
 
 ### Make and change the canvas
-- `newCanvas(width, height, { background: 'white' | 'transparent' | '#rrggbb', pixelArt, name })`
-- `run(actionId)` – any menu command by id, e.g. `'image.flipH'`, `'filter.blur'`, `'file.exportPng'` (see `actions()`)
+- `newCanvas(width, height, { background: 'white' | 'transparent' | '#rrggbb', pixelArt, name, replace })` – 1–16384 pixels a side; opens a new tab, or with `replace: true` takes the current tab's place
+- `importImage(dataUrlOrUrlOrBlob, { name, x, y, width, height })` – an image as a new layer, at (x, y) and that size (give one of width/height to keep its shape), else centred and shrunk to fit (await it)
+- `run(actionId)` – any menu command by id, e.g. `'image.flipH'`, `'edit.clearCanvas'`, `'file.exportPng'` (see `actions()`; running one whose `enabled` is false throws). Some commands ask something first (`'image.size'`, most filters such as `'filter.blur'`, `'file.new'`): they leave a dialog open, `state().dialog` names it, and keyboard shortcuts wait until it closes. Answer it (below) or cancel it with `closeDialog()`
 - `undo()`, `redo()`
+
+### Dialogs
+- `dialog()` – the open dialog: `{ title, fields: [{ label, type, value, min, max, options }], buttons }`, or null. A dialog can take a moment to appear after `run()`
+- `answer({ label: value, … }, button)` – fills the open dialog (labels as `dialog()` lists them, or their start, any case) and presses a button, its primary one by default; await it. E.g. `api.run('image.size'); await api.answer({ width: 400 })`, `api.run('filter.blur'); await api.answer({ radius: 6 })`
+- `closeDialog()` – cancels it, as Escape does
+
+### Drawings and My Art
+- Every `newCanvas` opens a new tab. `docs()` lists the open drawings `[{ index, name, width, height, active, saved }]`; `useDoc(indexOrName)` switches to one; `closeDoc(indexOrName)` closes one (the current one by default)
+- `saveToLibrary(name)` keeps the current drawing in My Art (File > My Art) and resolves to its id; saving again updates it. `library()` lists what My Art holds, newest first; `openFromLibrary(idOrName)` opens one as a tab (await both)
 
 ### Draw
 - `setColor('#rrggbb', 'fg' | 'bg')`, `setBrush('Ink Pen')` or `setBrush({ size, opacity, flow, smoothing })`, `setTool(id)`
 - `stroke([[x, y], …], { brush, color, size, opacity, flow, tool })` – add a third value per point, 0–1, for pen pressure (thin to thick lines)
-- `fill(x, y, { color, tolerance, contiguous })` – the fill bucket (await it)
-- `click(x, y, opts)`, `drag(x0, y0, x1, y1, opts)` – any tool, e.g. shapes or the gradient
-- `setOption(key, value)` – tool options as the options bar sets them
+- `fill(x, y, { color, tolerance, contiguous })` – the fill bucket (await it); x, y must be on the canvas
+- `shape(kind, x0, y0, x1, y1, { stroke, fill, width })` – a shape from corner to corner (a line: end to end) on the active layer, one undo step, leaving your colours and options alone. Kinds: rect, ellipse, line, bubble (speech), thought. `stroke`/`fill` are `'#rrggbb'` or null; the stroke is the current colour unless only a fill is given
+- `click(x, y, opts)`, `drag(x0, y0, x1, y1, opts)` – any tool (opts as for `stroke`), e.g. the magic wand (`{ tool: 'wand' }`), the lasso, the eyedropper (`'picker'`) or a transform move. A tool is its id from `tools()` or its label (`'Eyedropper'`). With the fill bucket or wand they return a Promise (await it)
+- `text(x, y, 'Hello\nworld', { font, size, bold, color })` – text on a new layer, its top-left at (x, y) (await it: the font may load first). Fonts: Pixel, Sans, Serif, Mono, Comic
+- Points may also be `{ x, y, pressure }`. Give every point a pressure or none: a point without one counts as 1
+- `options()` – every tool option with its value and what it takes; `setOption(key, value)` sets one, e.g. `setOption('shape', 'ellipse')` then `drag(…, { tool: 'shape' })`. Shapes: rect, ellipse, line, bubble (speech), thought, panel; `shapeWidth`, `shapeStroke`, `shapeFill` (fills with the second colour). Unknown keys or values throw
 
 ### Select (mode: 'replace' | 'add' | 'subtract')
 - `selectRect(x, y, w, h, mode)`, `selectEllipse(cx, cy, rx, ry, mode)`, `selectPolygon([[x, y], …], mode)`
-- `selectAll()`, `deselect()`, `fillSelection('#rrggbb')`, `clearSelection()`
+- `selectAll()`, `deselect()`, `fillSelection('#rrggbb')`, `clearSelection()` – with no selection these fill or clear the whole layer
 - Brush strokes stay inside an active selection.
 
 ### Layers
-- `addLayer(name, { blend, opacity, visible })` – the new layer becomes the one drawn on
+- `addLayer(name, { blend, opacity, visible })` – a new layer above the active one, which it becomes; one undo step
 - `setLayer(nameOrIndex, { name, blend, opacity, visible, locked })` – choose the layer to draw on, and change it. It always makes that layer the active one: after hiding a sketch layer, `setLayer` back to the layer you were on, or new layers land under it
-- `deleteLayer(nameOrIndex)`
+- `deleteLayer(nameOrIndex)` – a picture keeps at least one layer
+- Names need not be unique: when two layers share a name, the lower one is found; use indexes then
 - Blend modes: Normal, Multiply, Darken, Color Burn, Screen, Lighten, Color Dodge, Add, Overlay, Soft Light, Hard Light, Difference, Exclusion, …
+
+### Animate (frames are 0-based)
+- Each layer has a drawing per frame. A frame where a layer has none holds (shows) that layer's drawing from the frame before, so a background drawn once in frame 0 stays in every frame.
+- `frames()` – `{ frame, playing, frames: [{ index, duration }], tags: [{ index, name, from, to, direction }] }`
+- `setFrame(i)` – the frame that strokes, fills, `pixel()` and `snapshot()` work on
+- `addFrame({ duplicate })` – a new frame after the current one (empty on the active layer, other layers held), or a copy of it; it becomes the current frame
+- `deleteFrame(i)`, `moveFrame(from, to)` – drawings held from a deleted or moved frame stay where they showed
+- `setDuration(ms, { frame, all })` – 10–10000 ms per frame (100 ms = 10 fps)
+- `addTag(from, to, { name, direction: 'forward' | 'reverse' | 'pingpong', color })`, `deleteTag(nameOrIndex)` – named ranges to loop or export
+- `play({ tag })`, `stop()` – play in the page (all frames, or one tag on a loop)
+- `exportAnimation({ format: 'gif' | 'sheet' | 'seq' | 'video', scale, tag, from, to, layout: 'horizontal' | 'vertical' | 'grid', download })` – no dialog; resolves to a Blob (await it). `sheet` is a zip of a PNG sprite sheet and Aseprite-style JSON, `seq` a zip of PNGs, `video` records in real time. `download: true` also saves the file
+
+### Notes (notebooks: `api.notes`)
+The calls above draw in Draw. Notes is the other workspace: notebooks of paper pages written with pens. `state().mode` says which workspace shows (`'paint'` or `'notes'`); `notes.create` and `notes.open` switch to Notes, `run('mode.paint')` goes back.
+- Pages are 1404 × 1872 page units (`notes.width`, `notes.height`): (0, 0) is a page's top-left, whatever the zoom. Pages are 0-based, as frames are.
+- Notebooks load from the browser's storage: `await api.notes.ready` before the first call.
+- `notes.state()` – `{ view: 'library' | 'notebook', notebook: { id, name, template, pages, page, strokes, undo, redo, … } | null, pen }`
+- `notes.options()` – templates (blank, lined, checklist, grid, dots, cornell), pens (fineliner, ballpoint, pencil, marker, highlighter, calligraphy), sizes (thin, medium, thick) and the ink colours
+- `notes.list({ trashed })` – `[{ id, name, template, pages, tags, favorite, trashed, created, modified, open }]`
+- `notes.create(name, { template })` – a new notebook, opened; `notes.open(idOrName)`; `notes.close()` goes back to the library
+- `notes.page(i)`, `notes.addPage({ duplicate })` (after the current page, which it becomes), `notes.deletePage(i)`, `notes.clearPage()`
+- `notes.setPen({ pen, size, color })`, then `notes.stroke([[x, y], …], { pen, size, color })` – add a third value per point, 0–1, for pressure (the pressure pens swell with it; 0.5 if left out)
+- `notes.undo()`, `notes.redo()` – the notebook's own undo steps, as the pen makes them
+- `notes.snapshot({ scale, page })` – a page as a PNG data URL (scale 0.5 by default, up to 2); look at it often
+- `notes.rename(name)`, `notes.setTemplate(t)`, `notes.setTags(['work', 'ideas'])`, `notes.sendToDraw()` (the page's ink as a new layer in Draw)
+
+```js
+const notes = window.PixelPaintAPI.notes;
+await notes.ready;
+notes.create('Shopping', { template: 'checklist' });
+notes.stroke([[180, 200], [260, 190], [340, 205]], { pen: 'ballpoint', color: '#1b1d23' });   // writing on the first line
+notes.stroke([[160, 210], [600, 210]], { pen: 'highlighter', size: 'thick', color: '#e8c547' });
+const png = notes.snapshot();
+```
+
+### Pyxl (the mascot: `api.pyxl`)
+Pyxl is the little painter who lives beside the canvas: she has needs, skills, rings, mini-games and races. She animates before things change, so read `state()` again a moment later.
+- `pyxl.state()` – `{ name, stage, mood, needs: { food, fun, love, energy }, happiness, level, rings, asleep, sick, atSchool, skills: { line: { grade, level, points }, … }, medals, races, unlockedRaces, playing, friends, games, snacks, shop }` (needs are 0–100)
+- `pyxl.care(what)` – `'pet'`, `'play'` (starts a mini-game, as `play()` does: `quit()` it), `'nap'`, `'wake'`, `'doctor'`, `{ feed: 'onigiri' }` (a snack from `state().snacks`), `{ toy: 'ball' | 'bubbles' | 'crayons' | 'box' | 'radio' | 'tv' }` or `{ buy: 'cake' }` (spends rings; see `state().shop`)
+- `pyxl.open(tab)`, `pyxl.close()` – her care card on `'care' | 'chart' | 'school' | 'games' | 'shop'` (Window > Pyxl docks it as a panel: `run('panel.pyxl')`)
+- `pyxl.say(text)` – a speech bubble
+- `pyxl.play(game)` – a mini-game: `'stars' | 'trace' | 'colour' | 'doodle'`; `pyxl.race(level)` – `0`–`2` or `'Beginner' | 'Jewel' | 'Challenge'` (unlocked by gold in the one before). One at a time (`state().playing`); `pyxl.quit()` ends it. They're for a person to play, so don't expect them to finish on their own
+- `await pyxl.course.open(course)` – the race-course builder with a course (its JSON, `.course` file text or a `#course=` link), or empty; `await pyxl.course.link(course)` – a share link (null if too big)
 
 ## Example
 
@@ -59,10 +118,32 @@ api.stroke([[80, 480], [84, 400, 0.5], [90, 330, 0.9], [96, 280, 0.2]], { brush:
 const png = api.snapshot({ maxSize: 512 });   // check the result
 ```
 
+A two-frame pixel walk cycle:
+
+```js
+api.newCanvas(16, 16, { pixelArt: true, background: 'transparent', name: 'Walker' });
+api.selectRect(0, 13, 16, 3); api.fillSelection('#3a7d44'); api.deselect();   // ground, held in every frame
+api.addLayer('Body');
+api.stroke([[8, 5], [8, 9]], { color: '#2b2d42' });              // frame 0: body
+api.stroke([[8, 10], [6, 12]]); api.stroke([[8, 10], [10, 12]]);  // legs apart
+api.addFrame();                                                   // frame 1: Body is empty, the ground is held
+api.stroke([[8, 6], [8, 10]]); api.stroke([[8, 11], [8, 12]]);    // bob down, legs together
+api.setDuration(150, { all: true });
+api.frames();                                                     // check: 2 frames of 150 ms
+const gif = await api.exportAnimation({ format: 'gif', scale: 8 });
+```
+
+## Gotchas
+- Strokes, fills and shapes throw on a locked or hidden layer, or when a group is active: `setLayer` to a layer you can paint on.
+- `symmetry` and `wrap` are the person's saved options: if `state().symmetry` isn't 'none', strokes are mirrored (`setOption('symmetry', 'none')`).
+- A transform (`drag(…, { tool: 'transform' })`) waits to be applied: `run('tool.commit')` (or `run('tool.cancel')`), else `state().undo` doesn't change.
+- Use `text()` for text; the text tool itself opens a box to type in.
+- Pixel canvases: strokes use the Pixel Pencil, whose size is `state().pixel.size`, not `state().brush.size`.
+
 ## Tips
 - Build pictures in layers (sky, background, shapes, line art, glow with blend 'Add' or 'Screen'), as a person would.
 - Big flat shapes: select a polygon, then `fillSelection`. Soft tone and atmosphere: 'Soft Round' at low opacity.
 - Build-up brushes ('Airbrush') add paint over time, as a held spray can does; a scripted stroke is instant, so they leave very little. Use 'Soft Round' for predictable tone.
 - For depth, push the values: a clear highlight, a dark core shadow just inside the shadowed edge, a lighter rim of reflected light, and the darkest contact shadow where an object meets the ground.
-- Pixel art: `newCanvas(64, 64, { pixelArt: true, background: 'transparent' })`; strokes then use the Pixel Pencil, one pixel per point at size 1.
-- A drawing is kept in the browser (File > My Art) as it changes; `run('file.exportPng')` downloads it.
+- Pixel art: `newCanvas(64, 64, { pixelArt: true, background: 'transparent' })`; strokes then use the Pixel Pencil, one pixel per point at size 1 (on a painting canvas they use the brush). There `size` is the pencil's Pixel size, 1–16 whole pixels (`setOption('pixelSize', n)` does the same; `state().pixel` shows it).
+- The open drawings autosave in the browser and come back on the next visit. A drawing goes into My Art (File > My Art) when you leave its tab or call `saveToLibrary(name)`; `run('file.exportPng')` downloads it.

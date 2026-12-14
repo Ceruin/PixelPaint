@@ -49,6 +49,7 @@ export function courseThumb(c, w = 96, hh = 56) {
 let current = null;   // one builder at a time
 export function openBuilder(pyxl, { course = null, id = null, shared = false, list = false } = {}) {
   if (current) { current.load(course, id); if (list) current.showList(); return current; }
+  if (document.body.dataset.game != null) { pyxl.say?.('One game at a time!'); return null; }   // a game or race is on
   let c = course ? normalizeCourse(course) : null, savedId = id, savedJSON = c && id ? JSON.stringify(c) : null, tool = 'pen';
   const undo = [], redo = [];
   let W = 0, H = 0, T = null, ver = 0, tVer = -1, raf = 0, drag = null, hover = null, revealAt = 0, closed = false;
@@ -292,8 +293,8 @@ export function openBuilder(pyxl, { course = null, id = null, shared = false, li
   const key = e => {
     if (layer.hidden || document.querySelector('.modal-back, .menu-drop, .tool-menu, .dd-pop')) return;   // a menu or dialog open over it has the keys
     e.stopPropagation();   // the app's own shortcuts sit this out
-    if (e.target === nameIn) { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); nameIn.blur(); } return; }
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (e.target === nameIn) { if (e.key === 'Escape' || e.key === 'Enter' || (mod && k === 's')) { e.preventDefault(); nameIn.blur(); if (mod && k === 's') save(); } return; }
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? history(redo, undo) : history(undo, redo); }
     else if (mod && k === 'y') { e.preventDefault(); history(redo, undo); }
     else if (mod && k === 's') { e.preventDefault(); save(); }

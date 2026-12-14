@@ -18,10 +18,13 @@ const splash = () => document.getElementById('splash');
 // The splash is always up while the app starts. Once it's ready the splash finishes: the bar
 // fills, a last word, a short beat (never less than a moment on screen) — then it fades.
 const MIN_SHOWN = 1200;
+// Settles once the boot splash is off the screen (the first-visit welcome waits for it).
+let gone;
+export const splashGone = new Promise(r => { gone = r; });
 // `ready`: work to finish behind the splash first.
 export async function hideSplash(ready) {
   const el = splash();
-  if (!el) return;
+  if (!el) return gone();
   await ready;
   let updated = false;
   try { updated = !!sessionStorage.getItem('pp.updated'); sessionStorage.removeItem('pp.updated'); } catch (e) {}
@@ -29,7 +32,7 @@ export async function hideSplash(ready) {
   setTimeout(() => {
     el.querySelector('.sp-msg').textContent = updated ? 'All set — enjoy the new version!' : 'Ready!';
     fillTo(1, 0.45);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, updated ? 1300 : 650);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; gone(); }, 500); }, updated ? 1300 : 650);
   }, wait);
 }
 

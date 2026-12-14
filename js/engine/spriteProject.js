@@ -2,7 +2,7 @@
 // URLs, plus tags and an optional tile grid. Opened as a Draw document: layers are matched by their
 // place in the stack (frames built by duplicating share it), a frame with fewer layers leaves the
 // rest empty there, and the tile grid comes along as the document's tilesheet.
-import { Doc, Layer, BLANK } from './document.js';
+import { Doc, Layer, BLANK, clampTags } from './document.js';
 
 const MAX = 4096;
 export const isSpriteProject = f => /\.(pxpaint|json)$/i.test(f.name);
@@ -41,9 +41,9 @@ export async function decodeSpriteProject(text) {
     if (!src) { layers[i].cels[f] = BLANK; continue; }
     try { layers[i].cel(f, true).getContext('2d').drawImage(await image(src), 0, 0); } catch { layers[i].cels[f] = BLANK; }
   }
-  doc.tags = (data.tags ?? []).filter(t => t?.name).map(t => ({ name: t.name, from: t.from | 0, to: t.to | 0, color: t.color || '#5b8cff', dir: 'forward' }));
-  doc.active = layers[Math.min(n - 1, data.active ?? n - 1)] ?? layers.at(-1);
-  doc.frame = Math.min(data.frameIndex | 0, frames.length - 1);
+  doc.tags = clampTags((Array.isArray(data.tags) ? data.tags : []).filter(t => t?.name).map(t => ({ name: String(t.name), from: t.from | 0, to: t.to | 0, color: t.color || '#5b8cff', dir: 'forward' })), frames.length);
+  doc.active = layers[Math.max(0, Math.min(n - 1, (data.active ?? n - 1) | 0))] ?? layers.at(-1);
+  doc.frame = Math.max(0, Math.min(data.frameIndex | 0, frames.length - 1));
   doc.pixelArt = true;
   doc.sheet = sanitizeSheet(data.sheet, w, h);
   return doc;

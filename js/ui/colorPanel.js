@@ -14,13 +14,33 @@ function dragPad(el, fn) {
   });
 }
 
+// The foreground chips (here and in the toolbar) give a small pop when the colour is picked anew;
+// not on every step of a drag in the square or the wheel (`dragging`). CSS skips it for E-ink / reduced motion.
+let dragging = false, bumps = false;
+const bumpChips = () => {
+  if (dragging) return;
+  document.querySelectorAll('.chip.fg, .zen-chip').forEach(c => {
+    if (c.classList.contains('bump') || !c.offsetParent) return;
+    c.classList.add('bump');
+    c.addEventListener('animationend', () => c.classList.remove('bump'), { once: true });
+  });
+};
+
 // HSV square + hue strip + hex + palette/recents. Several instances stay in sync through the bus.
 export function colorPicker(app) {
+  if (!bumps) { bumps = true; bus.on('color', bumpChips); }
   let [hh, ss, vv] = rgbToHsv(...hexToRgb(app.color.fg)), self = false;
   let recent = local.get('pp.recent', []);
   const sv = h('canvas.sv', { width: 256, height: 160 }), hue = h('canvas.hue', { width: 256, height: 12 });
   const svKnob = h('i.knob'), hueKnob = h('i.knob');
-  const hex = h('input.hex', { maxLength: 7, spellcheck: false, onchange: () => /^#?[0-9a-f]{6}$/i.test(hex.value) && app.setColor('#' + hex.value.replace('#', '').toLowerCase()),
+  // #rrggbb or #rgb, with or without the #; anything else shakes and goes back to the colour
+  const hex = h('input.hex', { maxLength: 7, spellcheck: false, onchange: () => {
+    const v = hex.value.trim().replace(/^#/, '').toLowerCase();
+    if (/^[0-9a-f]{6}$/.test(v) || /^[0-9a-f]{3}$/.test(v)) { app.setColor('#' + (v.length === 3 ? [...v].map(c => c + c).join('') : v)); hex.value = app.color.fg; return; }
+    hex.value = app.color.fg;
+    hex.classList.remove('bad'); void hex.offsetWidth; hex.classList.add('bad');
+    clearTimeout(hex.badT); hex.badT = setTimeout(() => hex.classList.remove('bad'), 700);
+  },
     onkeydown: e => e.key === 'Enter' && hex.blur() });   // Enter applies it and gives the keys back to the shortcuts
   const fg = h('button.chip.fg', { type: 'button', 'data-tip': 'Foreground' }), bg = h('button.chip.bg', { type: 'button', 'data-tip': 'Swap colors', onclick: () => app.swapColors() });
   const swatches = h('div.swatches'), recents = h('div.swatches.recent');
@@ -100,7 +120,7 @@ export function colorPicker(app) {
     hex.value = app.color.fg;
     fg.style.background = app.color.fg; bg.style.background = app.color.bg;
   };
-  const commit = () => { self = true; app.setColor(rgbToHex(...hsvToRgb(hh, ss, vv))); self = false; place(); };
+  const commit = () => { self = dragging = true; app.setColor(rgbToHex(...hsvToRgb(hh, ss, vv))); self = dragging = false; place(); };
   const sw = c => h('button.sw', { type: 'button', style: { background: c }, 'data-tip': c, onclick: () => app.setColor(c) });
   const drawRecent = () => recents.replaceChildren(...recent.map(sw));
 
@@ -122,9 +142,10 @@ export function colorPicker(app) {
   const addColor = () => palette.add(app.color.fg);
   const eyedrop = window.EyeDropper && iconBtn('picker', 'Pick a color from anywhere on screen', async () => { try { app.setColor((await new EyeDropper().open()).sRGBHex); } catch { /* cancelled */ } });
   renderPalette();
-  bus.on('color', () => { if (!self) { [hh, ss, vv] = rgbToHsv(...hexToRgb(app.color.fg)); drawSV(); } place(); });
+  // a grey (or black) has no hue of its own: keep the hue that was there, so saturating it again goes back to it
+  bus.on('color', () => { if (!self) { const [h2, s2, v2] = rgbToHsv(...hexToRgb(app.color.fg)); if (s2 && v2) hh = h2; ss = s2; vv = v2; drawSV(); } place(); });
   bus.on('history', hist => {
-    if (!['Brush', 'Pencil', 'Pixel Shape', 'Fill', 'Shape'].includes(hist.done.at(-1)?.label) || recent[0] === app.color.fg) return;
+    if (!['Brush', 'Pencil', 'Pixel Shape', 'Fill', 'Shape', 'Text'].includes(hist.done.at(-1)?.label) || recent[0] === app.color.fg) return;
     recent = [app.color.fg, ...recent.filter(c => c !== app.color.fg)].slice(0, 10);
     local.set('pp.recent', recent);
     drawRecent();

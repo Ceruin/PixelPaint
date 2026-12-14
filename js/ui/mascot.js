@@ -1278,7 +1278,9 @@ export class Mascot {
     setTimeout(() => { s.cure(); this.react('cheer', { icon: 'sparkle', n: 4, say: 'All better! Thank you!', force: true }); }, 2600);
   }
 
+  // One game at a time (the docked panel stays clickable while one plays).
   playGame(id = 'stars') {
+    if (document.body.dataset.game != null) return this.say('One game at a time!');
     if (!this.awake()) return this.say('Zzz…');
     if (this.stats.energy < 20) return this.react('refuse', { say: 'Too tired to play…' });
     this.react('wave', { say: 'Let’s play!' });
@@ -1288,6 +1290,7 @@ export class Mascot {
   // level: 0..2 for Pyxl's races; opts.course for one you drew (opts.mode 'test' = a solo test ride)
   race(level, opts) {
     if (opts?.mode === 'test') return startRace(this, -1, opts);
+    if (document.body.dataset.game != null && !opts?.course) return this.say('One game at a time!');   // (a course race comes from the builder, which is up)
     if (!this.awake()) return this.say('Zzz…');
     if (this.stats.energy < 25) return this.react('refuse', { say: 'Too tired to race…' });
     this.react('cheer', { say: 'Let’s race!' });

@@ -1,10 +1,12 @@
 import { h, icon } from '../ui/dom.js';
+import { bus } from '../core/bus.js';
 
 export const FONTS = [["'Pixelify Sans'", 'Pixel'], ['system-ui, sans-serif', 'Sans'], ['Georgia, serif', 'Serif'], ['ui-monospace, monospace', 'Mono'], ["'Comic Neue', 'Comic Sans MS', cursive", 'Comic']];
 
 // Click to place a text box over the canvas; typing happens in a real textarea (IME, spellcheck),
 // and the result is set onto a new layer. Ctrl+Enter or clicking away commits, Esc cancels.
-// Drag the grip beside the box, or the box's dashed edge, to move it while typing.
+// Drag the grip beside the box, or the box's dashed edge, to move it while typing. Panning or
+// zooming meanwhile keeps the box on its canvas point (and its type at the canvas size).
 export class TextTool {
   constructor(app) { Object.assign(this, { app, id: 'text', cursor: 'text', box: null }); }
   deactivate() { this.commit(); }
@@ -26,6 +28,12 @@ export class TextTool {
     const grip = h('div.text-grip', { title: 'Drag to move the text' }, icon('grip'));
     this.box = box; this.grip = grip; this.at = p;
     this.place(s.x, s.y);
+    this.offView = bus.on('view', () => {
+      if (!this.box || this.dragging) return;
+      const at = this.at, q = view.toScreen(at.x, at.y);
+      this.place(q.x, q.y); this.at = at;   // keep the exact point (no round trip through the screen)
+      box.style.font = this.font(view.zoom); box.dispatchEvent(new Event('input'));
+    });
     const edge = e => { const r = box.getBoundingClientRect(), m = 6; return e.clientX - r.left < m || r.right - e.clientX < m || e.clientY - r.top < m || r.bottom - e.clientY < m; };
     box.addEventListener('pointermove', e => { if (!this.dragging) box.style.cursor = edge(e) ? 'move' : ''; });
     box.addEventListener('pointerdown', e => edge(e) && this.drag(e));
@@ -39,7 +47,8 @@ export class TextTool {
   place(x, y) {
     this.sx = x; this.sy = y;
     Object.assign(this.box.style, { left: `${x}px`, top: `${y}px` });
-    Object.assign(this.grip.style, { left: `${x - 22}px`, top: `${y}px` });
+    const gw = matchMedia('(pointer: coarse)').matches ? 40 : 22;   // a finger-sized grip on touch screens (app.css)
+    Object.assign(this.grip.style, { left: `${x - gw}px`, top: `${y}px` });
     this.at = this.app.view.toDoc(x, y);
   }
 
@@ -55,12 +64,21 @@ export class TextTool {
   commit() {
     const box = this.box, text = box?.value.replace(/\s+$/, '');
     this.cancel();
-    if (!text) return;
-    const { doc, opts, color } = this.app, l = doc.addLayer(`Text: ${text.split('\n')[0].slice(0, 24)}`), c = l.ctx;
-    c.font = this.font(); c.fillStyle = color.fg; c.textBaseline = 'top';
-    text.split('\n').forEach((line, i) => c.fillText(line, this.at.x, this.at.y + i * opts.fontSize * 1.25));
-    doc.touch(l);
+    if (text) this.write(this.at, text);
   }
 
-  cancel() { this.box?.remove(); this.grip?.remove(); this.box = this.grip = null; this.dragging = false; }
+  // Sets text (top-left at canvas point `at`) onto a new layer, in the current font and colour:
+  // one undoable "Text" step. The API calls it directly.
+  write(at, text) {
+    const { doc, opts, color } = this.app, name = `Text: ${text.split('\n')[0].slice(0, 24)}`;
+    let l;
+    doc.editTree('Text', () => { l = doc.addLayer(name, false); });
+    const c = l.ctx;
+    c.font = this.font(); c.fillStyle = color.fg; c.textBaseline = 'top';
+    text.split('\n').forEach((line, i) => c.fillText(line, at.x, at.y + i * opts.fontSize * 1.25));
+    doc.touch(l);
+    return l;
+  }
+
+  cancel() { this.offView?.(); this.offView = null; this.box?.remove(); this.grip?.remove(); this.box = this.grip = null; this.dragging = false; }
 }
